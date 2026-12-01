@@ -143,7 +143,7 @@ def get_first_pos_def(deficit):
             break
 
     if not is_sane:
-        log.warning("EVAPORATION ALWAYS EXCEED RAINFALL")
+        # log.warning("EVAPORATION ALWAYS EXCEED RAINFALL") # TODO: remove # and/or amend approach - example triggers this and it prints many times!
         m = 0
 
     return m  # first month where deficit > 0

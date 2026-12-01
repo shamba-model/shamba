@@ -68,7 +68,7 @@ def reduce_from_fire(
             for t in tree:
                 tree_inputs[s] += t.output[s][output_type]
             for li in litter:
-                tree_inputs[s] += li.output[s][output_type]
+                tree_inputs[s] += li.output[s][output_type] # TODO: separate litter inputs out and thread separate emission factors through (even if default stays tree)
         except KeyError:
             log.exception("Invalid output_type parameter in reduce_from_fire")
 

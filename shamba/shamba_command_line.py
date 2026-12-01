@@ -628,6 +628,7 @@ def main(n, arguments):
             convergence_threshold = 0.01 
             # IPCC 2006 Vol 1 Ch3: "when the estimate for the [95 percent] confidence range is determined to within ± 1%, then an adequately stable result has been found". We use 90% here. 
             # IPCC designed for natoiional reporting, but is the basis for the uncertainty quantification approach we take. # TODO: _review
+            # Outputs after n + convergence samples are not saved as csvs. The only persistent report is in the metadata.
             convergence_metrics = {key: np.abs((convergence_summary.diff_total[key] - mc_summary.diff_total[key])/mc_summary.diff_total[key]) for key in mc_summary.diff_total}
 
             if convergence_metrics["emit_q05"] > convergence_threshold or convergence_metrics["emit_q05"] > convergence_threshold:
@@ -637,7 +638,6 @@ def main(n, arguments):
             convergence_status += (f"\n    q05 changed by {round(convergence_metrics['emit_q05'] * 100,1)} % \n"
                   f"    q95 changed by {round(convergence_metrics['emit_q95'] * 100,1)} % \n"
                   f"    when {convergence_samples} extra samples were run.")
-            # TODO: consider whether this is correct and sufficient for convergence diagnostics and output
 
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
@@ -819,12 +819,12 @@ def main(n, arguments):
         - intervention_emissions.emit_base_emissions
     )
 
-    print_total_emissions(
-        emit_base_emissions=intervention_emissions.emit_base_emissions,
-        emit_project_emissions=intervention_emissions.emit_project_emissions,
-        emit_difference=emit_difference,
-        n_years=N_YEARS,
-    )
+    # print_total_emissions( # TODO: consider what needs printing at command line. Whatever it is is very temporary and should be headlines only.
+    #     emit_base_emissions=intervention_emissions.emit_base_emissions,
+    #     emit_project_emissions=intervention_emissions.emit_project_emissions,
+    #     emit_difference=emit_difference,
+    #     n_years=N_YEARS,
+    # )
     # =============================================================================
 
     # Summary of GHG pools

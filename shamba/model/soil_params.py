@@ -58,15 +58,15 @@ class SoilParamsSchema(Schema):
     clay_q05 = fields.Float(required=True, validate=lambda v: validate_clay(v))
     clay_q95 = fields.Float(required=True, validate=lambda v: validate_clay(v))
 
-    @validates_schema
-    def validate_quantile_ordering(self, data, **kwargs):
-        errors = []
-        if not (data["Cy0_q05"] <= data["Cy0"] <= data["Cy0_q95"]):
-            errors.append("Cy0_q05 must be <= Cy0 <= Cy0_q95.")
-        if not (data["clay_q05"] <= data["clay"] <= data["clay_q95"]):
-            errors.append("clay_q05 must be <= clay <= clay_q95.")
-        if errors:
-            raise ValidationError(errors)
+    # @validates_schema
+    # def validate_quantile_ordering(self, data, **kwargs): # TODO: BUG this errors if SAMPLED Cy0/clay is outside the quantile range, which is not what we want. We don't actually need to carry the quantiles once all samples drawn, only validate on import.
+    #     errors = []
+    #     if not (data["Cy0_q05"] <= data["Cy0"] <= data["Cy0_q95"]):
+    #         errors.append("Cy0_q05 must be <= Cy0 <= Cy0_q95.")
+    #     if not (data["clay_q05"] <= data["clay"] <= data["clay_q95"]):
+    #         errors.append("clay_q05 must be <= clay <= clay_q95.")
+    #     if errors:
+    #         raise ValidationError(errors)
 
     @post_load
     def build(self, data, **kwargs):

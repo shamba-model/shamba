@@ -310,7 +310,7 @@ ________________________________________________________________________________
         Choice(title="Example Soil Model", value=SoilModelType.EXAMPLE),
     ]
 
-    # selected_soil_model = questionary.select(
+    # selected_soil_model = questionary.select( # TODO fixme if multiple soil models added
     #     "Select a soil model:",
     #     choices=soil_models,
     #     default=SoilModelType.ROTH_C
@@ -342,7 +342,7 @@ ________________________________________________________________________________
         arguments["convergence-samples"] = int(convergence)
         distribution_filename = _ask(questionary.text(
             "If you want to use user-specified distributions, enter the name of your file:",
-            default="",
+            default="distributions.csv", # TODO: remove this default once dev complete
         ))
         arguments["distribution-file-name"] = distribution_filename if distribution_filename.strip() else None
         arguments["sample-emission-factors"] = _ask(questionary.confirm("Do you want to include uncertainty of emission factors?", default=False))

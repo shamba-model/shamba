@@ -65,7 +65,7 @@ def print_csv(
     if isinstance(array, list):
         is_list = True
 
-        # WARNIN - broken if data is 3d (list is doubly nested)
+        # WARNING - broken if data is 3d (list is doubly nested)
         # but not sure how you'd print that to csv anyway
         if not isinstance(array[0], list):
             array = [array, []]  # to make sure it's at least 2d
