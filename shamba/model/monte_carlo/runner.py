@@ -433,6 +433,12 @@ def summarise_mc_results(
     )
 
 
+def _csv_float(value, significant_figures=5):
+    """Format a numeric value for CSV output with limited significant figures."""
+    value = float(value)
+    return "0" if value == 0 else f"{value:.{significant_figures}g}"
+
+
 def write_mc_summary_csv(summary: Dict[str, np.ndarray], output_path: str) -> None:
     """Write a summary dict to a CSV file, one row per year."""
     cols = list(summary.keys())
@@ -441,14 +447,16 @@ def write_mc_summary_csv(summary: Dict[str, np.ndarray], output_path: str) -> No
         with open(output_path, "w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(cols)
-            writer.writerow([float(summary[col]) for col in cols])
+            writer.writerow([_csv_float(summary[col]) for col in cols])
     else: 
         n_years = len(next(iter(summary.values())))
         with open(output_path, "w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["year"] + cols)
             for year in range(1, n_years + 1):
-                writer.writerow([year] + [float(summary[col][year - 1]) for col in cols])
+                writer.writerow(
+                    [year] + [_csv_float(summary[col][year - 1]) for col in cols]
+                )
 
 
 def pad_mc_summary_to_longest(
@@ -502,8 +510,18 @@ def write_all_mc_summary_csv(mc_summary, code, dir, n_samples):
                 str(output_dir / f"plot_{code}_{n_samples}samples_{label}_tree{project_number}.csv"),
             )
 
+
+def _mean_monthly_climate_std(std_values, climate_values) -> float:
+    """Return a metadata-ready mean std, removing floating-point noise."""
+    mean_std = float(np.mean(std_values))
+    climate_scale = max(1.0, float(np.max(np.abs(climate_values))))
+    roundoff_tolerance = 100 * np.finfo(float).eps * climate_scale
+    return 0.0 if abs(mean_std) <= roundoff_tolerance else mean_std
+
+
 def write_mc_metadata(
     output_path: str,
+    project_name: str,
     n_samples: int,
     seed: Optional[int],
     soil_model_type: SoilModelType,
@@ -519,6 +537,7 @@ def write_mc_metadata(
     lines.append("SHAMBA Monte Carlo run metadata")
     lines.append("=" * 40)
     lines.append(f"Run timestamp : {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    lines.append(f"Project name  : {project_name}")
     lines.append(f"Soil model    : {soil_model_type.value}")
     lines.append(f"Repo commit   : {repo_state}")
     lines.append(f"Samples       : {n_samples}")
@@ -528,7 +547,7 @@ def write_mc_metadata(
         lines.append(f"Seed          : {seed}")
 
     lines.append("")
-    lines.append("Parameters always sampled")
+    lines.append("Soil & climate")
     lines.append("-" * 30)
 
     # Soil uncertainty (sigma inferred from Q0.05/Q0.95, matching sampler logic)
@@ -539,9 +558,13 @@ def write_mc_metadata(
     lines.append(f"  Soil clay : mean={soil_params.clay:.4g}%, sigma={clay_sigma:.4g}"
                  + (" (no uncertainty — fixed value)" if clay_sigma == 0.0 else ""))
 
-    temp_std_mean = float(np.mean(climate.temperature_std))
-    rain_std_mean = float(np.mean(climate.rain_std))
-    evap_std_mean = float(np.mean(climate.evaporation_std))
+    temp_std_mean = _mean_monthly_climate_std(
+        climate.temperature_std, climate.temperature
+    )
+    rain_std_mean = _mean_monthly_climate_std(climate.rain_std, climate.rain)
+    evap_std_mean = _mean_monthly_climate_std(
+        climate.evaporation_std, climate.evaporation
+    )
     lines.append(f"  Climate Temp : mean monthly std={temp_std_mean:.4g}"
                  + (" (no uncertainty — fixed value)" if temp_std_mean == 0.0 else ""))
     lines.append(f"  Climate Rain : mean monthly std={rain_std_mean:.4g}"
@@ -560,8 +583,11 @@ def write_mc_metadata(
     if not distribution_dict:
         lines.append("  None — no distributions file supplied.")
     else:
-        lines.append("  Distributions supplied in input file.")
+        lines.append("  Distributions supplied - see validated copy in outputs. \n    If the file contains emission factor entries, these have been sampled.") # TODO: confirm. The separate CLI question is because EFs can be sampled without the user providing a file.
     lines.append("")
+
+    lines.append("Distrubution stability checks")
+    lines.append("-" * 30)
     lines.append(stability_status) # TODO: confirm that we want this outcome in the metadata - otherwise it's focused on what informed the model run, not outputs.
 
     with open(output_path, "w", encoding="utf-8") as f:
