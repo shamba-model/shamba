@@ -512,7 +512,7 @@ def write_mc_metadata(
     distribution_dict: bool,
     climate,
     sample_emission_factors: bool,
-    convergence_status: str,
+    stability_status: str,
 ) -> None:
     """Write a plain-text summary of what the Monte Carlo run sampled."""
     lines = []
@@ -562,7 +562,7 @@ def write_mc_metadata(
     else:
         lines.append("  Distributions supplied in input file.")
     lines.append("")
-    lines.append(convergence_status) # TODO: confirm that we want this outcome in the metadata - otherwise it's focused on what informed the model run, not outputs.
+    lines.append(stability_status) # TODO: confirm that we want this outcome in the metadata - otherwise it's focused on what informed the model run, not outputs.
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

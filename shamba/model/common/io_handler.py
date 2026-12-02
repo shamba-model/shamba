@@ -338,8 +338,8 @@ ________________________________________________________________________________
     if monte_carlo:
         n_samples = _ask(questionary.text("Enter the number of Monte Carlo samples to run:", validate=validate_integer, default="1000")) 
         arguments["n-samples"] = int(n_samples)
-        convergence = _ask(questionary.text("To run a convergence check, enter a non-zero number of extra samples to run:", validate = validate_integer, default = "50"))
-        arguments["convergence-samples"] = int(convergence)
+        stability = _ask(questionary.text("To run a stability check, enter a non-zero % of additional samples to run (default 10%):", validate = validate_numerical, default = "10"))
+        arguments["stability-samples"] = int(stability)
         distribution_filename = _ask(questionary.text(
             "If you want to use user-specified distributions, enter the name of your file:",
             default="distributions.csv", # TODO: remove this default once dev complete

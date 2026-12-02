@@ -597,7 +597,7 @@ def main(n, arguments):
     
     if arguments["n-samples"]:
         n_samples = arguments["n-samples"]
-        convergence_samples = arguments["convergence-samples"]
+        stability_samples = round((arguments["stability-samples"]/100)*n_samples)
         mc_dir = dir / "monte_carlo"
         mc_plot_name = str(mc_dir / f"plot_{n + st}")
         # mc_results contains a list of n-samples Monte Carlo run results, each with base/project emissions and other outputs.
@@ -605,7 +605,7 @@ def main(n, arguments):
             base_input_dict=vector_input_data,
             soil_params=soil_params,
             climate=climate,
-            n_samples=n_samples+convergence_samples,
+            n_samples=n_samples+stability_samples,
             create_forward_soil_model=ForwardSoilModel.create,
             create_inverse_soil_model=InverseSoilModel.create,
             n_proj_cohorts=N_PROJ_COHORTS,
@@ -623,24 +623,25 @@ def main(n, arguments):
 
         mc_summary = summarise_mc_results(mc_results[:n_samples])
         write_all_mc_summary_csv(mc_summary, n + st, mc_dir, n_samples)
-        if convergence_samples > 0:
-            convergence_summary = summarise_mc_results(mc_results)
-            convergence_threshold = 0.01 
+        if stability_samples > 0:
+            stability_summary = summarise_mc_results(mc_results)
+            stability_threshold = 0.01 
             # IPCC 2006 Vol 1 Ch3: "when the estimate for the [95 percent] confidence range is determined to within ± 1%, then an adequately stable result has been found". We use 90% here. 
             # IPCC designed for natoiional reporting, but is the basis for the uncertainty quantification approach we take. # TODO: _review
-            # Outputs after n + convergence samples are not saved as csvs. The only persistent report is in the metadata.
-            convergence_metrics = {key: np.abs((convergence_summary.diff_total[key] - mc_summary.diff_total[key])/mc_summary.diff_total[key]) for key in mc_summary.diff_total}
+            # Outputs after n + stability samples are not saved as csvs. The only persistent report is in the metadata.
+            stability_metrics = {key: np.abs((stability_summary.diff_total[key] - mc_summary.diff_total[key])/mc_summary.diff_total[key]) for key in mc_summary.diff_total}
 
-            if convergence_metrics["emit_q05"] > convergence_threshold or convergence_metrics["emit_q05"] > convergence_threshold:
-                convergence_status = f"Convergence threshold ({convergence_threshold}) exceeded."
+            if stability_metrics["emit_q05"] > stability_threshold or stability_metrics["emit_q95"] > stability_threshold:
+                stability_status = f"Distribution stability threshold ({round(stability_threshold * 100,1)} %) exceeded."
             else: 
-                convergence_status = f"Convergence threshold ({convergence_threshold}) met."
-            convergence_status += (f"\n    q05 changed by {round(convergence_metrics['emit_q05'] * 100,1)} % \n"
-                  f"    q95 changed by {round(convergence_metrics['emit_q95'] * 100,1)} % \n"
-                  f"    when {convergence_samples} extra samples were run.")
+                stability_status = f"Distribution stability threshold ({round(stability_threshold * 100,1)} %) met."
+            stability_status += (f"\n    q05 changed by {round(stability_metrics['emit_q05'] * 100,1)} % \n"
+                  f"    q95 changed by {round(stability_metrics['emit_q95'] * 100,1)} % \n"
+                  f"    when {stability_samples} extra samples were run.")
 
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
+            project_name=project_name,
             n_samples=n_samples,
             seed=arguments["seed"],
             soil_model_type=soil_model_type,
@@ -649,7 +650,7 @@ def main(n, arguments):
             distribution_dict=True if arguments["distribution-file-name"] else False,
             climate=climate,
             sample_emission_factors=arguments["sample-emission-factors"],
-            convergence_status=convergence_status if convergence_samples > 0 else "Convergence checks not run."
+            stability_status=stability_status if stability_samples > 0 else "Stability checks not run."
         )
 
         ## MC plots
@@ -705,15 +706,15 @@ def main(n, arguments):
         plt.close()
 
         print(
-            f"\nMonte Carlo complete: {len(mc_results)} samples total, {convergence_samples} added to check convergence\n"
+            f"\nMonte Carlo complete: {len(mc_results)} samples total, {stability_samples} added to check stability\n"
             f"  Summaries written to: {mc_dir}\n"
             f"  Total emission difference at {n_samples} samples:\n"
             f"    mean: {mc_summary.diff_total['emit_mean']:.4f} t CO2 ha^-1\n"
             f"    std: {mc_summary.diff_total['emit_std']:.4f} t CO2 ha^-1"
         )
 
-        if convergence_samples > 0:
-            print(convergence_status)
+        if stability_samples > 0:
+            print(stability_status)
         
 
 

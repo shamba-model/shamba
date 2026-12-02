@@ -110,6 +110,13 @@ def from_vectors(temperature, rain, evaporation) -> ClimateData:
         temp_std = np.std(temp_arr, axis=0, ddof=1)
         rain_std = np.std(rain_arr, axis=0, ddof=1)
         evap_std = np.std(evap_arr, axis=0, ddof=1)
+
+        # np.std can leave a tiny floating-point residual for constant decimal
+        # values (for example, repeated values of 184.37). Those months have
+        # no inter-annual uncertainty, so represent them as exact zeros.
+        temp_std[np.all(temp_arr == temp_arr[0], axis=0)] = 0.0
+        rain_std[np.all(rain_arr == rain_arr[0], axis=0)] = 0.0
+        evap_std[np.all(evap_arr == evap_arr[0], axis=0)] = 0.0
     else:
         temp_std = rain_std = evap_std = np.zeros(12)
 
