@@ -11,7 +11,7 @@ import numpy as np
 import scipy.stats
 import scipy.optimize
 
-from model.monte_carlo.distribution_handler import DistributionSpec, _base_mean
+from model.monte_carlo.distribution_handler import DistributionSpec
 from model.emit import EmissionFactors
 from model.monte_carlo.model_parameter_distributions import MODEL_PARAMETER_DISTRIBUTIONS, expand_model_param_samples, flatten_model_param_sample
 from model.common.data_handler import get_header_type
@@ -24,19 +24,53 @@ from model.soil_models.soil_model_params import SoilModelParams
 _CLIMATE_KEYS = frozenset({"temp", "rain", "evap"})
 
 _FRACTION_TYPES = frozenset({"proportion", "scalar proportion"})
+_NON_NEGATIVE_TYPES = frozenset({"non-negative float"})
 
 
-def _effective_spread(fraction: float, base_mean: float, min_abs: Optional[float]) -> float:
-    """Apply a relative spread fraction to a base mean, with an optional absolute floor."""
-    raw = base_mean * fraction
-    return max(raw, min_abs) if min_abs is not None else raw
+def _effective_spread(
+    fraction: float,
+    base_mean: float
+) -> float:
+    """Apply a relative spread fraction to a mean."""
+    return abs(base_mean) * fraction
 
+def _base_mean(base_value) -> float:
+    """Scalar mean of a base value — handles both scalars and numpy arrays."""
+    arr = np.asarray(base_value, dtype=float).ravel()
+    return float(np.mean(arr))
+
+def _is_sample_valid(sample: float, param: str, errors) -> bool:
+    """Check if a drawn sample is valid for the parameter type.
+
+    For fraction parameters, the sample must be in [0, 1].
+    For non-negative parameters, the sample must be non-negative.
+    For other parameters, any real number is valid.
+
+    Args:
+        sample: drawn sample value.
+        param: parameter name (used to look up its type).
+
+    Returns:
+        bool: True if the sample is valid, False otherwise.
+    """
+    param_type = get_header_type(param)
+    if param_type in _FRACTION_TYPES:
+        test = (0 <= sample <= 1)
+        if not test:
+            errors.append(f"Invalid sample {sample} drawn for {param}, which should be between 0 and 1. Reconsider your distribution specification.")
+            return test
+    if param_type in _NON_NEGATIVE_TYPES:
+        test = (0 <= sample)
+        if not test:
+            errors.append(f"Invalid sample {sample} drawn for {param}, which should at least 0. Reconsider your distribution specification.")
+            return test
+    return True
 
 def _draw_one(
     spec: DistributionSpec,
     base_mean: float,
     rng: np.random.Generator,
-) -> float:
+):
     """Draw a single scalar perturbation from the distribution described by spec.
 
     The return value is an absolute draw in the same units as the base value,
@@ -52,25 +86,13 @@ def _draw_one(
         Relative spread (CV-based) is undefined when the mean is zero. For
         distributions that scale spread as ``base_mean * spread_lower``, the
         effective std collapses to zero regardless of the spread parameter.
-        If ``min_abs`` is supplied it still applies, giving a non-zero floor.
-        If not, the draw returns ``base_mean`` (i.e. 0) deterministically.
-        ``distribution_handler`` warns when a zero base value is paired with
-        no ``min_abs``, so this path should rarely be reached silently.
+        min_abs and max_abs used if applicable, otherwise the draw is 
+        deterministic and returns base_mean.
 
     effective_std == 0 (lognormal):
         ``scipy.stats.lognorm`` with ``scale=0`` is degenerate and raises an
         error. We short-circuit and return ``base_mean`` instead. This also
         avoids a division-by-zero when computing ``effective_sigma = std / mean``.
-
-    truncated_normal near zero:
-        The lower bound is expressed in standardised units as
-        ``a = -base_mean / effective_std``. When ``base_mean`` is large relative
-        to ``effective_std``, ``a`` is a large negative number and truncation has
-        negligible effect. When ``base_mean`` is small (close to zero), ``a``
-        approaches 0, the left tail is heavily truncated, and the resulting
-        distribution is visibly right-skewed even though the spec is symmetric.
-        This asymmetry is a physical consequence of the non-negativity constraint,
-        not a bug.
 
     Args:
         spec: validated DistributionSpec from distribution_handler.
@@ -80,150 +102,122 @@ def _draw_one(
     Returns:
         float: a single drawn value.
     """
+    param = spec.parameter
     dist = spec.distribution
     sl = spec.spread_lower
     su = spec.spread_upper
     min_abs = spec.min_abs
+    max_abs = spec.max_abs
+
+    errors: List[str] = []
 
     if dist == "normal":
-        effective_std = _effective_spread(sl, base_mean, min_abs)
-        return float(rng.normal(loc=base_mean, scale=effective_std))
-
-    if dist == "truncated_normal":
-        effective_std = _effective_spread(sl, base_mean, min_abs)
+        # Normal: symmetric, mean=base_mean, std=base_mean*spread_lower. If base_mean==0, effective_std==0 and the draw is deterministic.
+        effective_std = _effective_spread(sl, base_mean)
         if effective_std == 0.0:
             return base_mean
-        a = -base_mean / effective_std  # lower clip at 0
-        return float(scipy.stats.truncnorm.rvs(a=a, b=np.inf, loc=base_mean, scale=effective_std, random_state=rng))
+        sample = float(rng.normal(loc=base_mean, scale=effective_std))
+        is_valid = _is_sample_valid(sample, param, errors)
+        if is_valid:
+            return sample
+
+    if dist == "truncated_normal":
+        # Truncated normal: mean=base_mean, std=base_mean*spread_lower, truncated at min_abs & max_abs.
+        # If base_mean==0, effective_std==0 and the draw is deterministic.
+        # NB a and b are normalised to loc and scale, not absolute values. See scipy.stats.truncnorm docs.
+        # "truncated at a and b standard deviations from loc" - to truncate at a_trunc and b_trunc: a, b = (a_trunc - loc) / scale, (b_trunc - loc) / scale
+        effective_std = _effective_spread(sl, base_mean)
+        if effective_std == 0.0:
+            return base_mean
+        a = (min_abs - base_mean) / effective_std if min_abs is not None else -np.inf
+        b = (max_abs - base_mean) / effective_std if max_abs is not None else np.inf
+        sample = float(scipy.stats.truncnorm.rvs(a=a, b=b, loc=base_mean, scale=effective_std, random_state=rng))
+        if _is_sample_valid(sample, param, errors):
+            return sample
 
     if dist == "lognormal":
-        effective_std = _effective_spread(sl, base_mean, min_abs)
-        if base_mean == 0.0 or effective_std == 0.0:
+        effective_sigma = sl
+        if base_mean == 0.0 or effective_sigma == 0.0:
             return base_mean
-        # sigma ≈ std / mean (normal approximation, accurate for sigma < ~0.5)
-        effective_sigma = effective_std / base_mean
-        return float(scipy.stats.lognorm.rvs(s=effective_sigma, scale=base_mean, random_state=rng))
+        sample = float(scipy.stats.lognorm.rvs(s=effective_sigma, scale=base_mean, random_state=rng))
+        if _is_sample_valid(sample, param, errors):
+            return sample
 
     if dist == "uniform":
-        effective_lower_hw = _effective_spread(sl, base_mean, min_abs)
-        effective_upper_hw = _effective_spread(su, base_mean, min_abs)
-        low = base_mean - effective_lower_hw
-        high = base_mean + effective_upper_hw
-        return float(rng.uniform(low=low, high=high))
+        if min_abs is not None and max_abs is not None:
+            low = min_abs
+            high = max_abs
+        else:
+            effective_lower_hw = sl * base_mean
+            effective_upper_hw = su * base_mean
+            low = base_mean - effective_lower_hw
+            high = base_mean + effective_upper_hw
+        sample = float(rng.uniform(low=low, high=high))
+        if _is_sample_valid(sample, param, errors):
+            return sample
 
     if dist == "triangular":
-        effective_lower_hw = _effective_spread(sl, base_mean, min_abs)
-        effective_upper_hw = _effective_spread(su, base_mean, min_abs)
-        low = base_mean - effective_lower_hw
-        high = base_mean + effective_upper_hw
+        if min_abs is not None and max_abs is not None:
+            low = min_abs
+            high = max_abs
+        else:
+            effective_lower_hw = sl * base_mean
+            effective_upper_hw = su * base_mean
+            low = base_mean - effective_lower_hw
+            high = base_mean + effective_upper_hw
         # scipy.stats.triang: c is the fractional position of the mode within [low, high]
-        width = high - low
-        if width == 0.0:
-            return base_mean
-        c = (base_mean - low) / width
-        return float(scipy.stats.triang.rvs(c=c, loc=low, scale=width, random_state=rng))
+        if low <= base_mean <= high:
+            width = high - low
+            if width == 0.0:
+                return base_mean
+            c = (base_mean - low) / width
+            sample = float(scipy.stats.triang.rvs(c=c, loc=low, scale=width, random_state=rng))
+            if _is_sample_valid(sample, param, errors):
+                return sample
+        else:
+            errors.append(f"Mean ({base_mean}) is not within the range of the triangular distribution (max = {high}, min = {low})")
 
     if dist == "skew_normal":
-        return _draw_skew_normal(sl, su, base_mean, rng)
+        # The skewnorm distribution has three parameters (a, loc, scale):
+        # - E[X]   = loc + scale * delta * sqrt(2/pi)      where delta = a / sqrt(1 + a^2)
+        # - Var[X] = scale^2 * (1 - 2*delta^2/pi)
+
+        # We target:
+        # - Mean = E[X]   ≈ base_mean
+        # - SD = sqrt(Var[X]) ≈ base_mean * spread_upper
+        # - a = spread_lower
+        a = sl
+        delta = a / (1 + a**2)**0.5
+
+        effective_stddev = _effective_spread(su, base_mean)
+        scale = effective_stddev / ((1 - (2/ np.pi)*delta**2)**0.5)
+
+        loc = base_mean - scale * delta * (2/ np.pi)**0.5
+
+        sample = float(scipy.stats.skewnorm.rvs(a=a, loc=loc, scale=scale, random_state=rng))
+
+        if _is_sample_valid(sample, param, errors):
+            return sample
 
     if dist == "beta":
-        # spread_lower = α, spread_upper = β — parameters taken directly from literature.
-        # Domain is naturally [0, 1]; base value is not used to rescale.
-        return float(scipy.stats.beta.rvs(a=sl, b=su, random_state=rng))
+        # spread_lower = α, spread_upper = β, (mean = α / α + β, not applied) parameters taken directly from literature.
+        # Domain is naturally [0, 1]; moved/stretched by loc/scale.
+        # min_abs = loc, shifts distribution
+        # max_abs - min_abs = scale, stretches distribution
+        loc = 0
+        scale = 1
+        if min_abs is not None:
+            loc = min_abs
+            if max_abs is not None:
+                scale = max_abs - min_abs
+        sample = float(scipy.stats.beta.rvs(a=sl, b=su, loc = loc, scale = scale, random_state=rng))
+        if _is_sample_valid(sample, param, errors):
+            return sample
 
-    raise ValueError(f"Unsupported distribution: '{dist}'")  # should never reach here
-
-
-def _draw_skew_normal(
-    spread_lower: float,
-    spread_upper: float,
-    base_mean: float,
-    rng: np.random.Generator,
-) -> float:
-    """Draw from a skew-normal distribution back-calculated to match two CV half-widths.
-
-    The skewnorm distribution has three parameters (a, loc, scale):
-      - E[X]   = loc + scale * delta * sqrt(2/pi)      where delta = a / sqrt(1 + a^2)
-      - Var[X] = scale^2 * (1 - 2*delta^2/pi)
-
-    We target:
-      - Mean    ≈ base_mean
-      - Left σ  ≈ base_mean * spread_lower
-      - Right σ ≈ base_mean * spread_upper
-
-    Strategy:
-      total_sigma = (spread_lower + spread_upper) / 2 * base_mean
-      asymmetry_ratio = (spread_upper - spread_lower) / (spread_upper + spread_lower)
-        (positive → right-skewed, negative → left-skewed)
-      Solve numerically for `a` such that the half-width ratio matches.
-    """
-    total_sigma = (spread_lower + spread_upper) / 2.0 * base_mean
-    if total_sigma == 0.0:
-        return base_mean
-
-    asymmetry_ratio = (spread_upper - spread_lower) / (spread_upper + spread_lower)
-
-    def _skewnorm_half_width_ratio(a):
-        """Target: (right_hw - left_hw) / (right_hw + left_hw) = asymmetry_ratio.
-
-        For skewnorm, the distribution is characterised by the skewness parameter a.
-        We approximate the ratio by the standardised skewnorm's asymmetry in its
-        half-widths relative to the mean — found numerically.
-        """
-        delta = a / np.sqrt(1.0 + a ** 2)
-        mean_shift = delta * np.sqrt(2.0 / np.pi)
-        var = 1.0 - 2.0 * delta ** 2 / np.pi
-        if var <= 0:
-            return -asymmetry_ratio  # degenerate
-
-        # For a standardised skewnorm(a, loc=0, scale=1), approximate left/right
-        # half-widths as distance from mean to 1-sigma quantiles.
-        std_sn = np.sqrt(var)
-        mean_sn = mean_shift
-        # right half-width ≈ +1 std from mean; left ≈ 1 std below mean
-        # This is a symmetric-std approximation — good enough for back-calculation
-        # since we only use `a` to steer skewness direction and magnitude.
-        right_hw = std_sn
-        left_hw = std_sn
-        # Correction: skewnorm with a > 0 has a longer right tail.
-        # A more accurate proxy: use the difference in (median - mean) vs (mean - median).
-        # Numerically: compute the actual 1-sigma quantiles of skewnorm(a, 0, 1).
-        q_low = scipy.stats.skewnorm.ppf(0.1587, a)   # ≈ mean - 1σ for normal
-        q_high = scipy.stats.skewnorm.ppf(0.8413, a)  # ≈ mean + 1σ for normal
-        actual_right = q_high - mean_sn
-        actual_left = mean_sn - q_low
-        denom = actual_right + actual_left
-        if denom == 0:
-            return 0.0
-        return (actual_right - actual_left) / denom
-
-    # Find a in [-10, 10] such that the half-width ratio matches the target.
-    try:
-        a_opt = scipy.optimize.brentq(
-            lambda a: _skewnorm_half_width_ratio(a) - asymmetry_ratio,
-            -10.0,
-            10.0,
-            xtol=1e-6,
-        )
-    except ValueError:
-        # brentq could not bracket — fall back to a=0 (symmetric normal behaviour)
-        warnings.warn(
-            "skew_normal back-calculation did not converge; falling back to symmetric normal.",
-            UserWarning,
-            stacklevel=4,
-        )
-        a_opt = 0.0
-
-    # Compute loc and scale so that E[X] = base_mean and scale ≈ total_sigma.
-    delta = a_opt / np.sqrt(1.0 + a_opt ** 2)
-    mean_shift = delta * np.sqrt(2.0 / np.pi)
-    var_factor = 1.0 - 2.0 * delta ** 2 / np.pi
-    if var_factor <= 0.0:
-        var_factor = 1e-9
-    scale = total_sigma / np.sqrt(var_factor)
-    loc = base_mean - scale * mean_shift
-
-    return float(scipy.stats.skewnorm.rvs(a=a_opt, loc=loc, scale=scale, random_state=rng))
+    if len(errors) > 0:
+        return errors
+    else:
+        return [ValueError(f"Unsupported distribution: '{dist}'")]  # should never reach here
 
 
 def draw_samples(
@@ -263,6 +257,7 @@ def draw_samples(
     if rng is None:
         rng = np.random.default_rng(seed)
     samples = []
+    errors = []
 
     for _ in range(n_samples):
         sample = dict(base_input_dict)  # shallow copy — scalars and arrays unchanged
@@ -270,39 +265,36 @@ def draw_samples(
         for param, spec in distributions.items():
             base_value = base_input_dict[param]
             arr = np.asarray(base_value, dtype=float)
-            is_fraction = get_header_type(param) in _FRACTION_TYPES
-
-            if param in _CLIMATE_KEYS:
+            if param in _CLIMATE_KEYS: # TODO:NEXT climate pathways work - this is different from sample_climate_params()
                 # Exception: draw one multiplicative scalar from the vector mean and
                 # apply to the whole monthly vector, preserving the seasonal structure.
                 bm = _base_mean(base_value)
                 drawn = _draw_one(spec, bm, rng)
-                ratio = drawn / bm if bm != 0.0 else 1.0
-                sample[param] = arr * ratio
+                if isinstance(drawn, float):
+                    ratio = drawn / bm if bm != 0.0 else 1.0
+                    sample[param] = arr * ratio
+                else:
+                    sample[param] = np.full(arr.shape, np.nan)
+                    errors.extend(str(error) for error in drawn)
             else:
                 # Draw independently per element, scaling spread to each element's
                 # own value. This preserves the relative uncertainty across years:
                 # a 20% CV on [5, 6, 7] gives stds of [1.0, 1.2, 1.4].
-                perturbed = np.array([_draw_one(spec, float(elem), rng) for elem in arr.ravel()])
-                perturbed = perturbed.reshape(arr.shape)
-
-                # Clamp fraction parameters to [0, 1].
-                # TODO: confirm clamping is the intended functionality
-                if is_fraction:
-                    clipped = np.clip(perturbed, 0.0, 1.0)
-                    if not np.array_equal(clipped, perturbed):
-                        warnings.warn(
-                            f"Parameter '{param}': one or more drawn values breach [0, 1] "
-                            f"and have been clamped. Consider using 'beta' or 'truncated_normal'.",
-                            UserWarning,
-                            stacklevel=2,
-                        )
-                    perturbed = clipped
-
+                perturbed = []
+                for elem in arr.ravel():
+                    one_sample = _draw_one(spec, float(elem), rng)
+                    if isinstance(one_sample, float):
+                        perturbed.append(one_sample)
+                    else:
+                        perturbed.append(np.nan)
+                        errors.extend(str(error) for error in one_sample)
+                        
+                perturbed = np.asarray(perturbed).reshape(arr.shape)
                 sample[param] = perturbed
 
         samples.append(sample)
-
+    if len(errors) > 0:
+        raise ValueError("\n".join(errors))
     return samples
 
 
