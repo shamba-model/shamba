@@ -547,6 +547,7 @@ def test_from_defaults_derives_branch_alloc_after_species_param_sampling():
         spread_lower=0.2,
         spread_upper=0.2,
         min_abs=None,
+        max_abs=None,
     )
     samples = sample_species_params(
         base_params=pool_species_data,

@@ -233,6 +233,7 @@ def test_run_monte_carlo_species_distribution_key_does_not_crash_and_perturbs_sp
     spec = DistributionSpec(
         parameter="tree_wood_dens_sp1", distribution="uniform",
         spread_lower=0.2, spread_upper=0.2, min_abs=None,
+        max_abs=None,
     )
 
     with patch("model.monte_carlo.runner.handle_intervention", side_effect=capture), \
