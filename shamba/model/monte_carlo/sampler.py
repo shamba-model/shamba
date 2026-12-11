@@ -389,6 +389,7 @@ def sample_climate_params(
     evap_mean, evap_std = climate.evaporation, climate.evaporation_std
 
     results = []
+    deficit_count = 0
     for _ in range(n_samples):
         if np.all(temp_std == 0.0):
             temp_draw = temp_mean.copy()
@@ -405,6 +406,10 @@ def sample_climate_params(
         else:
             evap_draw = np.clip(rng.normal(loc=evap_mean, scale=evap_std), 0.0, None)
 
+        deficit = rain_draw - evap_draw
+        if np.all(deficit <= 0):
+            deficit_count += 1
+
         results.append(ClimateData(
             temperature=temp_draw,
             rain=rain_draw,
@@ -413,6 +418,13 @@ def sample_climate_params(
             rain_std=rain_std,
             evaporation_std=evap_std,
         ))
+    if deficit_count > 0:
+        warnings.warn(
+            f"{deficit_count} of {n_samples} climate samples have rainfall <= evaporation for all months. "
+            "This may indicate unrealistic climate draws; consider reviewing the climate data and uncertainty.",
+            UserWarning,
+            stacklevel=2,
+        ) # TODO:NEXT check whether this warning runs for all climate data pathways, and flag it somewhere in output
 
     return results
 

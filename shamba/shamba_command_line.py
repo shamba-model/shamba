@@ -278,7 +278,7 @@ def get_repo_state() -> str:
 
 
 def write_run_metadata(
-    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool
+    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool, deficit_warning: str | None = None
 ) -> None:
     """Write a small plain-text record of which soil model and code version a run used.
 
@@ -293,6 +293,7 @@ def write_run_metadata(
         f"Soil model    : {soil_model_type.value}",
         f"Repo commit   : {repo_state}",
         f"Monte Carlo   : {'yes — see mc_run_metadata.txt' if monte_carlo else 'no'}",
+        f"Warnings      : {deficit_warning if deficit_warning else 'none'}",
     ]
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -488,7 +489,7 @@ def main(n, arguments):
     )
 
     # Load the three species-lookup tables once here, at the shared import/validate
-    # step, rather than lazily inside calculate_emissions.py. This ensures a malformed
+    # step, rather than inside calculate_emissions.py. This ensures a malformed
     # tree_params.csv/crop_params.csv/biomass_pool_params.csv is reported alongside the
     # other input errors above, instead of surfacing as a mid-calculation crash.
     tree_species_data = crop_species_data = pool_species_data = None
@@ -534,6 +535,10 @@ def main(n, arguments):
     use_climate_api = arguments["use-climate-api"]
     climate = Climate.from_location(get_location(vector_input_data), use_climate_api=use_climate_api, climate_vectors=climate_vectors)
 
+    deficit = climate.rain - climate.evaporation
+    deficit_warning = None
+    if np.all(deficit < 0):
+        deficit_warning = "Warning: Evaporation always exceeds rainfall in the climate data. Please check the climate data and ensure it is correct."
     use_soil_api = arguments["use-soil-api"]
     plot_id = vector_input_data["plot_name"] if "plot_name" in vector_input_data else None
     location = get_location(vector_input_data)
@@ -553,7 +558,11 @@ def main(n, arguments):
 
     repo_state = get_repo_state()
     write_run_metadata(
-        str(dir / "run_metadata.txt"), soil_model_type, repo_state, monte_carlo=bool(arguments["n-samples"])
+        str(dir / "run_metadata.txt"),
+        soil_model_type,
+        repo_state,
+        monte_carlo=bool(arguments["n-samples"]),
+        deficit_warning=deficit_warning,
     )
 
     plot_name = str(dir / f"plot_{n + st}")
