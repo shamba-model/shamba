@@ -674,6 +674,7 @@ def main(n, arguments):
                              mc_summary.soil_stocks["initialisation_SOC_q95"])),
             no_of_years=N_YEARS,
             legend_string="initialisation, 90% uncertainty interval",
+            is_initialisation=True,
         )
         
         ForwardSoilModule.plot_MC(
@@ -970,6 +971,7 @@ def main(n, arguments):
         intervention_emissions.for_soil,
         no_of_years=N_YEARS,
         legend_string="initialisation",
+        is_initialisation=True
     )
 
     ForwardSoilModule.plot(

@@ -85,6 +85,7 @@ def plot(
     forward_soil_model: ForwardSoilModelData,
     legend_string,
     no_of_years: int,
+    is_initialisation: bool = False,
     save_name=None,
 ):
     # Check if there's already an active figure with the title "Soil Carbon"
@@ -100,8 +101,9 @@ def plot(
         ax = current_fig.gca()
 
         # Calculate x and y data for plotting
-        tot_soc = np.sum(forward_soil_model.SOC, axis=1) # NB: this excludes IOM pool (which is constant)
-        if len(tot_soc) == no_of_years + 1: # TODO: this is brittle - what if initialisation run has this length?
+        tot_soc = np.sum(forward_soil_model.SOC, axis=1)
+        tot_soc += forward_soil_model.soil.iom
+        if not is_initialisation:
             # baseline or project
             x = list(range(len(tot_soc)))
         else:
@@ -122,7 +124,8 @@ def plot(
         ax.set_title("Total soil carbon vs time")
 
         tot_soc = np.sum(forward_soil_model.SOC, axis=1)
-        if len(tot_soc) == no_of_years + 1:
+        tot_soc += forward_soil_model.soil.iom
+        if not is_initialisation:
             # baseline or project
             x = list(range(len(tot_soc)))
         else:
@@ -140,6 +143,7 @@ def plot_MC(
         soil_summary: np.ndarray,
         legend_string,
         no_of_years: int,
+        is_initialisation: bool = False,
         save_name=None,
         ):
 
@@ -151,7 +155,7 @@ def plot_MC(
     mean, q05, q95 = data.T
 
     # Baseline/project start at year 0; initialisation ends at year 0.
-    if len(mean) == no_of_years + 1:
+    if not is_initialisation:
         x = np.arange(len(mean))
     else:
         x = np.arange(1 - len(mean), 1)
