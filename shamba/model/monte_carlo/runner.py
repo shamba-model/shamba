@@ -14,7 +14,7 @@ from model.monte_carlo.distribution_handler import DistributionSpec
 from model.climate import ClimateData
 from model.tree_params import TREE_SPECIES_PARAM_FIELDS, TREE_SPECIES_DIST_KEY_PATTERN
 from model.crop_params import CROP_SPECIES_PARAM_FIELDS, CROP_SPECIES_DIST_KEY_PATTERN
-from model.tree_model import BIOMASS_POOL_PARAM_FIELDS, BIOMASS_POOL_DIST_KEY_PATTERN
+from model.tree_model import _BIOMASS_POOLS, BIOMASS_POOL_PARAM_FIELDS, BIOMASS_POOL_DIST_KEY_PATTERN
 from model.soil_models.soil_model_params import RothCParams, SoilModelParams, ROTH_C_DIST_KEYS
 from model.soil_models.soil_model_types import SoilModelType
 
@@ -195,7 +195,10 @@ def run_monte_carlo(
     )
 
     if sample_emission_factors:
-        if emission_factors_dists:
+        if emission_factors_dists is not None:
+            # If the user provided emission factor distributions in their csv,
+            # override the default emission factor distributions with the user-provided ones.
+            # Otherwise, the default emission factor distributions will be used.
             emission_distribution_dict = emission_factors_dists
         emission_factor_samples = sampler.sample_model_params(
             n_samples=n_samples,
@@ -388,7 +391,7 @@ def _compute_tree_biomass_summary(
         }
         project_stock_summary = {}
         project_balance_summary = {}
-        for pool_index, pool_name in enumerate(["leaf", "branch", "stem", "croot", "froot"]):  # TODO: double check pool order
+        for pool_index, pool_name in enumerate(_BIOMASS_POOLS):
             biomass_data = np.stack([
                 stand_biomass[..., pool_index]
                 for stand_biomass in project_stand_biomass_data

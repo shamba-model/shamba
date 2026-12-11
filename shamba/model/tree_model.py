@@ -554,7 +554,7 @@ def plot_biomass_mc(tree_summary, save_name=None):
     fig = plt.figure()
     fig.suptitle("Biomass Pools")
     ax = fig.add_subplot(1, 1, 1)
-    for pool in enumerate(_BIOMASS_POOLS): # TODO: change legend names
+    for pool in enumerate(_BIOMASS_POOLS):
         ax.plot(tree_summary[f"{pool[1]}_mean"], label=f"{pool[1]}, 90% uncertainty interval")
         ax.fill_between(range(len(tree_summary[f"{pool[1]}_mean"])), 
                         tree_summary[f"{pool[1]}_q05"], 

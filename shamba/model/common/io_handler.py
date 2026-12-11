@@ -342,7 +342,7 @@ ________________________________________________________________________________
         arguments["stability-samples"] = int(stability)
         distribution_filename = _ask(questionary.text(
             "If you want to use user-specified distributions, enter the name of your file:",
-            default="distributions.csv", # TODO: remove this default once dev complete
+            default="",
         ))
         arguments["distribution-file-name"] = distribution_filename if distribution_filename.strip() else None
         arguments["sample-emission-factors"] = _ask(questionary.confirm("Do you want to include uncertainty of emission factors?", default=False))
