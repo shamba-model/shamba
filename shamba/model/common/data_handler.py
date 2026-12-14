@@ -267,7 +267,7 @@ def read_and_validate_timeseries_by_header(file_path: str, permitted_vector_leng
     # Validate headers against expected types, raise error messages
     field_specs = build_field_specs(headers) # this will collect and raise errors
     
-    # If field_specs creatd, validate data against the schema, collect and then print error messages
+    # If field_specs created, validate data against the schema, collect and then print error messages
     InputSchema = Schema.from_dict(field_specs)
     # Convert numpy arrays to scalars or lists for validation
     data_for_validation = {}

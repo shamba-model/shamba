@@ -332,18 +332,37 @@ def _compute_soil_stock_summary(
     quantiles: Tuple[float, ...],
 ) -> Dict[str, np.ndarray]:
     summary = {}
+    initialisation_stocks = None
+    initialisation_has_padding = False
     # If initialisation is in getters, check if all runs have the same number of years as the initialisation run. If not, we will need to handle this case separately.
-    if "initialisation" in getters: # TODO: fix this with code design: inconsistent length among initialisations.
+    if "initialisation" in getters:
         # NB Even equal-length runs can have different fractional Cy0Year values, so their rows do not represent identical times
-        init_lengths = [len(getters["initialisation"](r).SOC) for r in mc_results]
-        if len(set(init_lengths)) > 1:
-            raise ValueError(f"Initialisation runs have different lengths of SOC arrays. There are {len(set(init_lengths))} unique lengths: {set(init_lengths)}.")    
-
+        raw_initialisation_stocks = [
+            np.asarray(getters["initialisation"](r).SOC, dtype=float)
+            for r in mc_results
+        ]
+        init_lengths = [len(stocks) for stocks in raw_initialisation_stocks]
+        max_init_length = max(init_lengths)
+        initialisation_has_padding = len(set(init_lengths)) > 1
+        if initialisation_has_padding is True:
+            print(f"Soil model initialisation length varies among samples. Durations {set(init_lengths)} years")
+        # Pad the start of shorter initialisation results to match the longest.
+        initialisation_stocks = [
+            np.pad(
+                stocks,
+                ((max_init_length - len(stocks), 0), (0, 0)),
+                constant_values=np.nan,
+            )
+            for stocks in raw_initialisation_stocks
+        ]
 
     for run, getter in getters.items():
-        stocks = np.stack([
-            np.asarray(getter(r).SOC) for r in mc_results
-        ]) # stocks has shape (n_samples, n_years, n_pools) where n_pools = 4 (DPM, RPM, BIO, HUM)
+        stock_arrays = (
+            initialisation_stocks
+            if run == "initialisation"
+            else [np.asarray(getter(r).SOC) for r in mc_results]
+        )
+        stocks = np.stack(stock_arrays) # stocks has shape (n_samples, n_years, n_pools) where n_pools = 4 (DPM, RPM, BIO, HUM)
 
         DPM = stocks[:, :, 0] # gathers n_samples arrays of results length n_years, array: (n_samples, n_years)
         RPM = stocks[:, :, 1]
@@ -354,11 +373,17 @@ def _compute_soil_stock_summary(
         SOC = stocks.sum(axis=2) + IOM
         # gathers n_samples arrays of results length n_years, array: (n_samples, n_years, n_pools)
         for pool_name, data in zip(["DPM", "RPM", "BIO", "HUM", "IOM","SOC"], [DPM, RPM, BIO, HUM, IOM, SOC]):
-            summary[f"{run}_{pool_name}_mean"] = data.mean(axis=0) # array: (n_years,)
-            summary[f"{run}_{pool_name}_std"] = data.std(axis=0)
+            mean = np.nanmean(data, axis=0) if initialisation_has_padding and run == "initialisation" else data.mean(axis=0)
+            std = np.nanstd(data, axis=0) if initialisation_has_padding and run == "initialisation" else data.std(axis=0)
+            summary[f"{run}_{pool_name}_mean"] = mean # array: (n_years,)
+            summary[f"{run}_{pool_name}_std"] = std
             for q in quantiles:
                 label = f"q{int(round(q * 100)):02d}"
-                summary[f"{run}_{pool_name}_{label}"] = np.quantile(data, q, axis=0)
+                summary[f"{run}_{pool_name}_{label}"] = (
+                    np.nanquantile(data, q, axis=0)
+                    if initialisation_has_padding and run == "initialisation"
+                    else np.quantile(data, q, axis=0)
+                )
     return summary
 
 def _compute_tree_biomass_summary(
@@ -462,24 +487,6 @@ def write_mc_summary_csv(summary: Dict[str, np.ndarray], output_path: str) -> No
                 )
 
 
-def pad_mc_summary_to_longest(
-    summary: Dict[str, np.ndarray],
-) -> Dict[str, np.ndarray]:
-    """Return a copy with shorter yearly columns padded with trailing NaNs."""
-    if not summary:
-        return {}
-
-    n_years = max(len(values) for values in summary.values())
-    return {
-        column: np.pad(
-            np.asarray(values, dtype=float),
-            (0, n_years - len(values)),
-            constant_values=np.nan,
-        )
-        for column, values in summary.items()
-    }
-
-
 def write_all_mc_summary_csv(mc_summary, code, dir, n_samples):
     output_dir = Path(dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -491,14 +498,22 @@ def write_all_mc_summary_csv(mc_summary, code, dir, n_samples):
         (mc_summary.diff_total,     "diff_total"),]:
         write_mc_summary_csv(scenario, str(output_dir / f"plot_{code}_{n_samples}samples_{label}.csv"))
 
-    # The soil initialisation and forward runs can cover different numbers
-    # of years. Pad the shorter run(s) in an export-only copy so all CSV
-    # columns have the length of whichever run is longest.
-    soil_stocks_for_csv = pad_mc_summary_to_longest(mc_summary.soil_stocks)
-    write_mc_summary_csv(
-        soil_stocks_for_csv,
-        str(output_dir / f"plot_{code}_{n_samples}samples_soil_stocks.csv"),
-    )
+    # The soil_stocks items cover initialisation, baseline and project data.
+    # Initialisation runs among MC samples can need different numbers
+    # of years, making the statistics of longer spin-up durations unreliable -
+    # a warning is printed if >1 initialisation length is present in MC results.
+    # We only need the final year before the project starts, which all samples will have.
+    for run in ("initialisation", "base", "project"):
+        soil_stocks = { key: value
+                       for key, value in mc_summary.soil_stocks.items()
+                       if key.startswith(f"{run}_")
+        }
+        if run == "initialisation":
+            soil_stocks = {key: value[-1] for key, value in soil_stocks.items()}
+        write_mc_summary_csv(
+            soil_stocks,
+        str(output_dir / f"plot_{code}_{n_samples}samples_soil_{run}.csv"),
+        )
 
     # Tree summaries have one nested dictionary per tree project. Export
     # each project separately so the CSV writer receives its expected

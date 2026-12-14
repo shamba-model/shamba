@@ -40,7 +40,6 @@ import model.soil_models.inverse_soil_model as InverseSoilModule
 from model.soil_models.soil_model_types import SoilModelType
 from model.monte_carlo import distribution_handler
 from model.monte_carlo.runner import (
-    pad_mc_summary_to_longest,
     run_monte_carlo,
     summarise_mc_results,
     write_mc_metadata,
@@ -667,16 +666,7 @@ def main(n, arguments):
         plot_tree_projects_mc(mc_summary.tree_stocks, mc_summary.tree_balance, mc_plot_name)
         
         plt.close()
-        
-        ForwardSoilModule.plot_MC(
-            np.column_stack((mc_summary.soil_stocks["initialisation_SOC_mean"],
-                             mc_summary.soil_stocks["initialisation_SOC_q05"],
-                             mc_summary.soil_stocks["initialisation_SOC_q95"])),
-            no_of_years=N_YEARS,
-            legend_string="initialisation, 90% uncertainty interval",
-            is_initialisation=True,
-        )
-        
+               
         ForwardSoilModule.plot_MC(
             np.column_stack((mc_summary.soil_stocks["base_SOC_mean"],
                              mc_summary.soil_stocks["base_SOC_q05"],
