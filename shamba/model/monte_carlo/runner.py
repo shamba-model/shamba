@@ -586,7 +586,7 @@ def write_mc_metadata(
     if not distribution_dict:
         lines.append("  None — no distributions file supplied.")
     else:
-        lines.append("  Distributions supplied - see validated copy in outputs. \n    If the file contains emission factor entries, these have been sampled.") # TODO: confirm. The separate CLI question is because EFs can be sampled without the user providing a file.
+        lines.append("  Distributions supplied - see validated copy in outputs. \n    If emission factors are to be sampled (see above), \n any emission factor distributions in the user input file will override all default distributions.")
     lines.append("")
 
     lines.append("Distrubution stability checks")
