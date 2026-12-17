@@ -606,7 +606,7 @@ def write_mc_metadata(
 
     lines.append("Distrubution stability checks")
     lines.append("-" * 30)
-    lines.append(stability_status) # TODO: confirm that we want this outcome in the metadata - otherwise it's focused on what informed the model run, not outputs.
+    lines.append(stability_status)
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
