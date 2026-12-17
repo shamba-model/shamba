@@ -16,9 +16,12 @@ from unittest.mock import patch, MagicMock
 from model.monte_carlo.runner import (
     run_monte_carlo,
     summarise_mc_results,
+    write_all_mc_summary_csv,
+    write_mc_metadata,
     write_mc_summary_csv,
 )
 from model.monte_carlo.distribution_handler import DistributionSpec
+from model.soil_models.soil_model_types import SoilModelType
 
 
 class _InProcessExecutor:
@@ -346,6 +349,22 @@ def test_summarise_mc_results_array_length():
 # summarise_mc_results — values
 # ---------------------------------------------------------------------------
 
+def test_summarise_mc_results_pads_shorter_initialisation_runs():
+    """Initialisation stocks are start-padded and the padding is ignored."""
+    results = [_make_fake_result(3), _make_fake_result(3, offset=2.0)]
+    short_initialisation = MagicMock()
+    short_initialisation.SOC = np.ones((2, 4))
+    short_initialisation.soil.iom = 1.0
+    results[0].for_soil = short_initialisation
+
+    soil_stocks = summarise_mc_results(results).soil_stocks
+
+    np.testing.assert_array_equal(
+        soil_stocks["initialisation_DPM_mean"],
+        np.array([3.0, 2.0, 2.0]),
+    )
+
+
 def test_summarise_mc_results_zero_std_when_identical():
     """When all samples are identical, std is zero in every scenario."""
     results = [_make_fake_result(4, offset=1.0) for _ in range(10)]
@@ -439,7 +458,7 @@ def test_write_mc_summary_csv_year_column(tmp_path):
 
 
 def test_write_mc_summary_csv_values_roundtrip(tmp_path):
-    """Values read back from CSV match the summary dict to float precision."""
+    """CSV values match the summary within the five-significant-figure precision."""
     n_years = 3
     results = [_make_fake_result(n_years, offset=float(i)) for i in range(5)]
     scenario = summarise_mc_results(results).diff_yearly
@@ -451,4 +470,72 @@ def test_write_mc_summary_csv_values_roundtrip(tmp_path):
 
     col = "emit_mean"
     for year_idx, row in enumerate(rows):
-        assert float(row[col]) == pytest.approx(float(scenario[col][year_idx]), rel=1e-9)
+        assert float(row[col]) == pytest.approx(float(scenario[col][year_idx]), rel=1e-4)
+
+
+def test_write_mc_summary_csv_limits_yearly_values_to_five_significant_figures(tmp_path):
+    """Yearly values are written with at most five significant figures."""
+    scenario = {
+        "large": np.array([123.456789]),
+        "small": np.array([0.000123456789]),
+        "negative_zero": np.array([-0.0]),
+    }
+    out = str(tmp_path / "mc_yearly.csv")
+
+    write_mc_summary_csv(scenario, out)
+
+    with open(out, newline="") as f:
+        row = next(csv.DictReader(f))
+
+    assert row == {
+        "year": "1",
+        "large": "123.46",
+        "small": "0.00012346",
+        "negative_zero": "0",
+    }
+
+
+def test_write_mc_summary_csv_limits_scalar_values_to_five_significant_figures(tmp_path):
+    """Scalar total values use the same significant-figure formatting."""
+    scenario = {
+        "large": np.float64(123.456789),
+        "small": np.float64(0.000123456789),
+    }
+    out = str(tmp_path / "mc_total.csv")
+
+    write_mc_summary_csv(scenario, out)
+
+    with open(out, newline="") as f:
+        row = next(csv.DictReader(f))
+
+    assert row == {"large": "123.46", "small": "0.00012346"}
+
+
+def test_write_mc_metadata_reports_roundoff_climate_std_as_zero(tmp_path):
+    """Numerical noise in climate stds is not reported as uncertainty."""
+    climate = FakeClimateData()
+    climate.temperature_std.fill(2.751e-14)
+    climate.rain_std.fill(2.751e-14)
+    climate.evaporation_std.fill(2.751e-14)
+    output_path = tmp_path / "mc_run_metadata.txt"
+
+    write_mc_metadata(
+        output_path=str(output_path),
+        project_name="test",
+        n_samples=10,
+        seed=1,
+        soil_model_type=SoilModelType.ROTH_C,
+        repo_state="test",
+        soil_params=FakeSoilParams(),
+        distribution_dict=False,
+        climate=climate,
+        sample_emission_factors=False,
+        stability_status="Stability checks not run.",
+    )
+
+    metadata = output_path.read_text(encoding="utf-8")
+    for label in ("Temp", "Rain", "evap"):
+        assert (
+            f"Climate {label} : mean monthly std=0 "
+            "(no uncertainty — fixed value)"
+        ) in metadata
