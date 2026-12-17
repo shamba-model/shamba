@@ -39,7 +39,12 @@ import model.soil_models.forward_soil_model as ForwardSoilModule
 import model.soil_models.inverse_soil_model as InverseSoilModule
 from model.soil_models.soil_model_types import SoilModelType
 from model.monte_carlo import distribution_handler
-from model.monte_carlo.runner import run_monte_carlo, summarise_mc_results, write_mc_summary_csv, write_mc_metadata
+from model.monte_carlo.runner import (
+    run_monte_carlo,
+    summarise_mc_results,
+    write_mc_metadata,
+    write_all_mc_summary_csv,
+)
 
 _dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(_dir))
@@ -211,9 +216,18 @@ def save_tree_projects(tree_projects, plot_name):
 
 
 def plot_tree_projects(tree_projects, plot_name):
-    for project in tree_projects:
-        TreeModel.plot_biomass(project, save_name=plot_name + "_biomassPools.png")
-        TreeModel.plot_balance(project, save_name=plot_name + "_massBalance.png")
+    for project_number, project in enumerate(tree_projects, start=1):
+        TreeModel.plot_biomass(project, save_name=plot_name + f"_biomassPools_{project_number}.png")
+        TreeModel.plot_balance(project, save_name=plot_name + f"_massBalance_{project_number}.png")
+
+def plot_tree_projects_mc(tree_stocks, tree_balance, plot_name):
+    for project_number, project in enumerate(tree_stocks.values(), start=1):
+        TreeModel.plot_biomass_mc(
+            project,
+            save_name=plot_name + f"_biomassPools_{project_number}_mc.png",
+        )
+    for project_number, project in enumerate(tree_balance.values(), start=1):
+       TreeModel.plot_balance_mc(project, save_name=plot_name + f"_mc_massBalance_{project_number}.png")
 
 
 def print_tree_growths(tree_growths):
@@ -263,7 +277,7 @@ def get_repo_state() -> str:
 
 
 def write_run_metadata(
-    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool
+    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool, deficit_warning: str | None = None
 ) -> None:
     """Write a small plain-text record of which soil model and code version a run used.
 
@@ -278,6 +292,7 @@ def write_run_metadata(
         f"Soil model    : {soil_model_type.value}",
         f"Repo commit   : {repo_state}",
         f"Monte Carlo   : {'yes — see mc_run_metadata.txt' if monte_carlo else 'no'}",
+        f"Warnings      : {deficit_warning if deficit_warning else 'none'}",
     ]
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -333,7 +348,7 @@ def setup_project_directory(project_name, arguments):
     project_dir = os.path.join(configuration.PROJECT_DIR, project_name)
 
     # Input directory within the project directory
-    input_dir = os.path.join(project_dir, "input")
+    input_dir = os.path.join(project_dir, "raw_input")
 
     # Create the project and input directories
     os.makedirs(input_dir, exist_ok=True)
@@ -357,8 +372,7 @@ def setup_project_directory(project_name, arguments):
         files_to_copy.append(str(prefix + "_plot_data.csv"))
         files_to_copy.append(str(prefix + "_mgmt_data.csv"))
         files_to_copy.append(str(prefix + "_tree_size_data.csv"))
-        if arguments["use-climate-api"] is False:
-            files_to_copy.append(str(prefix + "_climate_cover_data.csv"))
+        files_to_copy.append(str(prefix + "_climate_cover_data.csv")) # This file is needed for cover data, even if climate data comes from API.
     else:
         files_to_copy.append(arguments["input-file-name"])
 
@@ -398,25 +412,21 @@ def setup_project_directory(project_name, arguments):
 
 
     print(f"Project setup complete. New project directory: {project_dir}")
-    return project_dir
+    return project_dir, input_dir
 
 
 def main(n, arguments):
     project_name = arguments["project-name"]
 
     # Create a new project directory
-    setup_project_directory(project_name, arguments)
+    configuration.SAVE_DIR, configuration.INPUT_DIR = setup_project_directory(project_name, arguments)
 
     # Get soil model
     soil_model_type = arguments["soil-model"]
     ForwardSoilModel = ForwardSoilModule.get_soil_model(soil_model_type)
     InverseSoilModel = InverseSoilModule.get_soil_model(soil_model_type)
 
-    # Setup the project directory constants
-    configuration.SAVE_DIR = os.path.join(configuration.PROJECT_DIR, project_name)
-
-    # specifiying input and output files
-    configuration.INPUT_DIR = os.path.join(configuration.SAVE_DIR, "input")
+    # specifiying output folder (this is overwritten by plot specific folders)
     configuration.OUTPUT_DIR = os.path.join(configuration.SAVE_DIR, "output")
 
     N_PROJ_COHORTS = arguments["n-proj-cohorts"]
@@ -473,7 +483,7 @@ def main(n, arguments):
     )
 
     # Load the three species-lookup tables once here, at the shared import/validate
-    # step, rather than lazily inside calculate_emissions.py. This ensures a malformed
+    # step, rather than inside calculate_emissions.py. This ensures a malformed
     # tree_params.csv/crop_params.csv/biomass_pool_params.csv is reported alongside the
     # other input errors above, instead of surfacing as a mid-calculation crash.
     tree_species_data = crop_species_data = pool_species_data = None
@@ -519,6 +529,10 @@ def main(n, arguments):
     use_climate_api = arguments["use-climate-api"]
     climate = Climate.from_location(get_location(vector_input_data), use_climate_api=use_climate_api, climate_vectors=climate_vectors)
 
+    deficit = climate.rain - climate.evaporation
+    deficit_warning = None
+    if np.all(deficit < 0):
+        deficit_warning = "Warning: Evaporation always exceeds rainfall in the climate data. Please check the climate data and ensure it is correct."
     use_soil_api = arguments["use-soil-api"]
     plot_id = vector_input_data["plot_name"] if "plot_name" in vector_input_data else None
     location = get_location(vector_input_data)
@@ -530,18 +544,34 @@ def main(n, arguments):
     # starting plot output number
     st = 1
 
-    dir = Path(configuration.OUTPUT_DIR + "_" + mod_run + "\plot_" + str(n + st))
+    out_dir = Path(configuration.OUTPUT_DIR + "_" + mod_run + "_plot_" + str(n + st))
 
-    if os.path.exists(dir):
-        shutil.rmtree(dir)
-    os.makedirs(dir)
+    if os.path.exists(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
+
+    val_dir = Path(os.path.join(out_dir, "validated_inputs"))
+
+    if os.path.exists(val_dir):
+        shutil.rmtree(val_dir)
+    os.makedirs(val_dir)
+
+    run_dir = Path(os.path.join(out_dir, "single_run"))
+
+    if os.path.exists(run_dir):
+        shutil.rmtree(run_dir)
+    os.makedirs(run_dir)
 
     repo_state = get_repo_state()
     write_run_metadata(
-        str(dir / "run_metadata.txt"), soil_model_type, repo_state, monte_carlo=bool(arguments["n-samples"])
+        str(run_dir / "run_metadata.txt"),
+        soil_model_type,
+        repo_state,
+        monte_carlo=bool(arguments["n-samples"]),
+        deficit_warning=deficit_warning,
     )
 
-    plot_name = str(dir / f"plot_{n + st}")
+    plot_name = str(run_dir / f"plot_{n + st}")
 
     datasets = [
         ("plot", scalar_input_data),
@@ -564,23 +594,33 @@ def main(n, arguments):
 
         data_to_save = np.column_stack(padded)
 
-        out_path = os.path.join(dir, f"validated_{name}_input_data_{st}.csv")
+        out_path = os.path.join(val_dir, f"validated_{name}_input_data_{st}.csv")
         csv_handler.print_csv(file_out=out_path, array=data_to_save, col_names=cols)
 
     if arguments.get("split-input-file-id") is not None:
         cols = list(climate_cover_data.keys())
         data_to_save = np.column_stack([np.asarray(climate_cover_data[k], dtype=float) for k in cols])
-        csv_handler.print_csv(file_out=os.path.join(dir, f"validated_climate_data_{st}.csv"), array=data_to_save, col_names=cols)
+        csv_handler.print_csv(file_out=os.path.join(val_dir, f"validated_climate_data_{st}.csv"), array=data_to_save, col_names=cols)
 
-
+    if distribution_dict is not None:
+        cols = list(distribution_handler.DistributionSpec._fields)
+        data_to_save = [list(spec) for spec in distribution_dict.values()]
+        csv_handler.print_csv(
+            file_out=os.path.join(val_dir, f"validated_distributions_input_{st}.csv"),
+            array=data_to_save,
+            col_names=cols,)
+    
     if arguments["n-samples"]:
         n_samples = arguments["n-samples"]
-
+        stability_samples = round((arguments["stability-samples"]/100)*n_samples)
+        mc_dir = out_dir / "monte_carlo"
+        mc_plot_name = str(mc_dir / f"plot_{n + st}")
+        # mc_results contains a list of n-samples Monte Carlo run results, each with base/project emissions and other outputs.
         mc_results = run_monte_carlo(
             base_input_dict=vector_input_data,
             soil_params=soil_params,
             climate=climate,
-            n_samples=n_samples,
+            n_samples=n_samples+stability_samples,
             create_forward_soil_model=ForwardSoilModel.create,
             create_inverse_soil_model=InverseSoilModel.create,
             n_proj_cohorts=N_PROJ_COHORTS,
@@ -596,47 +636,96 @@ def main(n, arguments):
             pool_species_data=pool_species_data,
         )
 
-        mc_summary = summarise_mc_results(mc_results)
-        for scenario, label in [
-            (mc_summary.base,    "baseline"),
-            (mc_summary.project, "project"),
-            (mc_summary.diff,    "diff"),
-        ]:
-            write_mc_summary_csv(scenario, str(dir / f"plot_{n + st}_mc_{label}.csv"))
+        mc_summary = summarise_mc_results(mc_results[:n_samples])
+        write_all_mc_summary_csv(mc_summary, n + st, mc_dir, n_samples)
+        if stability_samples > 0:
+            stability_summary = summarise_mc_results(mc_results)
+            stability_threshold = 0.01 
+            # IPCC 2006 Vol 1 Ch3: "when the estimate for the [95 percent] confidence range is determined to within ± 1%, then an adequately stable result has been found". We use 90% here. 
+            # IPCC designed for natoiional reporting, but is the basis for the uncertainty quantification approach we take. # TODO: _review
+            # Outputs after n + stability samples are not saved as csvs. The only persistent report is in the metadata.
+            stability_metrics = {key: np.abs((stability_summary.diff_total[key] - mc_summary.diff_total[key])/mc_summary.diff_total[key]) for key in mc_summary.diff_total}
+
+            if stability_metrics["emit_q05"] > stability_threshold or stability_metrics["emit_q95"] > stability_threshold:
+                stability_status = f"Distribution stability threshold ({round(stability_threshold * 100,1)} %) exceeded."
+            else: 
+                stability_status = f"Distribution stability threshold ({round(stability_threshold * 100,1)} %) met."
+            stability_status += (f"\n    q05 changed by {round(stability_metrics['emit_q05'] * 100,1)} % \n"
+                  f"    q95 changed by {round(stability_metrics['emit_q95'] * 100,1)} % \n"
+                  f"    when {stability_samples} extra samples were run.")
 
         write_mc_metadata(
-            output_path=str(dir / "mc_run_metadata.txt"),
+            output_path=str(mc_dir / "mc_run_metadata.txt"),
+            project_name=project_name,
             n_samples=n_samples,
             seed=arguments["seed"],
             soil_model_type=soil_model_type,
             repo_state=repo_state,
             soil_params=soil_params,
+            distribution_dict=True if arguments["distribution-file-name"] else False,
             climate=climate,
-            distribution_dict=distribution_dict,
             sample_emission_factors=arguments["sample-emission-factors"],
+            stability_status=stability_status if stability_samples > 0 else "Stability checks not run."
         )
 
-        # TODO: the MC path currently writes only the quantile summary CSV.  The
-        # deterministic path (below) also writes per-pool
-        # emissions CSVs, soil model CSVs, tree/crop data CSVs, and plots.  Decide
-        # which of those outputs are meaningful for an MC run and add them here.
-        # Candidates: soil/climate CSVs from the base run (representative inputs); 
-        # plots of the emission distribution (e.g. per-year credible interval fan chart).
+        ## MC plots
 
+        plot_tree_projects_mc(mc_summary.tree_stocks, mc_summary.tree_balance, mc_plot_name)
+        
+        plt.close()
+               
+        ForwardSoilModule.plot_MC(
+            np.column_stack((mc_summary.soil_stocks["base_SOC_mean"],
+                             mc_summary.soil_stocks["base_SOC_q05"],
+                             mc_summary.soil_stocks["base_SOC_q95"])),
+            no_of_years=N_YEARS,
+            legend_string="baseline, 90% uncertainty interval",
+        )
+        
+        ForwardSoilModule.plot_MC(
+            np.column_stack((mc_summary.soil_stocks["project_SOC_mean"],
+                             mc_summary.soil_stocks["project_SOC_q05"],
+                             mc_summary.soil_stocks["project_SOC_q95"])),
+            no_of_years=N_YEARS,
+            legend_string="project, 90% uncertainty interval",
+            save_name=mc_plot_name + "_soilModel_mc.png",
+        )
+        plt.close()
+        
+        Emit.plot(np.column_stack(( mc_summary.base_yearly["emit_mean"],
+                                    mc_summary.base_yearly["emit_q05"],
+                                    mc_summary.base_yearly["emit_q95"],)),
+                                    legend_string="baseline, 90% uncertainty interval", monte_carlo=True)
+        Emit.plot(np.column_stack(( mc_summary.project_yearly["emit_mean"],
+                                    mc_summary.project_yearly["emit_q05"],
+                                    mc_summary.project_yearly["emit_q95"],)),
+                                    legend_string="project, 90% uncertainty interval", monte_carlo=True)
+        
+        plt.savefig(mc_plot_name + "_emissions_mc.png")
+        plt.close()
 
-        emit_diffs = [
-            r.emit_project_emissions - r.emit_base_emissions for r in mc_results
-        ]
-        total_diffs = np.array([float(np.sum(d)) for d in emit_diffs])
+        Emit.plot(np.column_stack((mc_summary.diff_yearly["emit_mean"],
+                                   mc_summary.diff_yearly["emit_q05"],
+                                   mc_summary.diff_yearly["emit_q95"],)),
+                                   legend_string="difference, 90% uncertainty interval", monte_carlo=True)
+        
+        plt.savefig(mc_plot_name + "_emissions_diff_mc.png")
+        plt.close()
+
         print(
-            f"\nMonte Carlo complete: {len(mc_results)} samples\n"
-            f"  Summaries written to: {dir}\n"
-            f"  Total emission difference — mean: {total_diffs.mean():.4f} t CO2 ha^-1  "
-            f"  std: {total_diffs.std():.4f} t CO2 ha^-1"
+            f"\nMonte Carlo complete: {len(mc_results)} samples total, {stability_samples} added to check stability\n"
+            f"  Summaries written to: {mc_dir}\n"
+            f"  Total emission difference at {n_samples} samples:\n"
+            f"    mean: {mc_summary.diff_total['emit_mean']:.4f} t CO2 ha^-1\n"
+            f"    std: {mc_summary.diff_total['emit_std']:.4f} t CO2 ha^-1"
         )
-        return
-    else:
-        intervention_emissions = handle_intervention(
+
+        if stability_samples > 0:
+            print(stability_status)
+        
+
+
+    intervention_emissions = handle_intervention(
             intervention_input=vector_input_data,
             climate=climate,
             soil=soil_params,
@@ -738,12 +827,12 @@ def main(n, arguments):
         - intervention_emissions.emit_base_emissions
     )
 
-    print_total_emissions(
-        emit_base_emissions=intervention_emissions.emit_base_emissions,
-        emit_project_emissions=intervention_emissions.emit_project_emissions,
-        emit_difference=emit_difference,
-        n_years=N_YEARS,
-    )
+    # print_total_emissions( # TODO: consider what needs printing at command line. Whatever it is is very temporary and should be headlines only.
+    #     emit_base_emissions=intervention_emissions.emit_base_emissions,
+    #     emit_project_emissions=intervention_emissions.emit_project_emissions,
+    #     emit_difference=emit_difference,
+    #     n_years=N_YEARS,
+    # )
     # =============================================================================
 
     # Summary of GHG pools
@@ -868,7 +957,7 @@ def main(n, arguments):
         "crop_difference": intervention_emissions.crop_difference,
     }
 
-    write_emissions_csv(dir, n, st, data)
+    write_emissions_csv(run_dir, n, st, data)
 
     # Plot stuff
     plot_tree_projects(intervention_emissions.tree_projects, plot_name)
@@ -879,6 +968,7 @@ def main(n, arguments):
         intervention_emissions.for_soil,
         no_of_years=N_YEARS,
         legend_string="initialisation",
+        is_initialisation=True
     )
 
     ForwardSoilModule.plot(

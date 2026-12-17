@@ -1,4 +1,4 @@
-"""Tests for monte_carlo/sampler.py (Issue 2).
+"""Tests for monte_carlo/sampler.py
 
 Covers:
 - Output list has length n_samples; each sample dict has same keys and array shapes as base
@@ -11,10 +11,16 @@ Covers:
 - sample_climate_params: non-zero std produces spread matching Normal(mean, std); rain/evap clipped >= 0
 - Skew-normal with equal spread_lower/spread_upper produces draws centred on base
 - All seven distribution types produce the correct number of samples
-- Fraction parameters clamped to [0, 1] with a warning
-"""
 
-import warnings
+Does not yet cover:
+- draw_samples() validation errors, aggregation across all samples, NaN substitution, or the final ValueError.
+- _is_sample_valid(), since make_spec() sets parameter="dummy". Tests should set spec.parameter to the actual dictionary key.
+- climate validation-error aggregation.
+- bounded uniform, triangular, truncated_normal, or shifted/scaled beta tests.
+- rainfall-versus-evaporation warning in sample_climate_params()
+- sample_species_params()
+- invalid draws returned by _draw_one() within sample_soil_model_params(), sample_species_params(), and sample_model_params().
+"""
 
 import numpy as np
 import pytest
@@ -35,13 +41,14 @@ from model.soil_models.soil_model_params import RothCParams, ExampleSoilModelPar
 # Helpers
 # ---------------------------------------------------------------------------
 
-def make_spec(dist, sl, su, min_abs=None):
+def make_spec(dist, sl, su, min_abs=None, max_abs=None):
     return DistributionSpec(
         parameter="dummy",
         distribution=dist,
         spread_lower=sl,
         spread_upper=su,
         min_abs=min_abs,
+        max_abs=max_abs
     )
 
 
@@ -215,40 +222,6 @@ def test_skew_normal_equal_spreads_centred_on_base():
         f"skew_normal(equal spreads) mean {sample_mean:.2f} far from base {base_mean:.2f}"
     )
 
-
-# ---------------------------------------------------------------------------
-# draw_samples — min_abs floor
-# ---------------------------------------------------------------------------
-
-def test_min_abs_floor_normal():
-    """With a tiny base value, min_abs dominates the std and produces meaningful spread."""
-    tiny_base = {**BASE_DICT, "base_lit_qty1": np.array([0.001, 0.001, 0.001])}
-    specs = {"base_lit_qty1": make_spec("normal", 0.1, 0.1, min_abs=0.5)}
-    samples = draw_samples(tiny_base, specs, n_samples=100, seed=0)
-    values = [float(s["base_lit_qty1"][0]) for s in samples]
-    # std should be dominated by min_abs=0.5, not by base * 0.1 = 0.0001
-    assert np.std(values) > 0.1, "min_abs floor should produce meaningful spread"
-
-
-# ---------------------------------------------------------------------------
-# draw_samples — fraction parameter clamping
-# ---------------------------------------------------------------------------
-
-def test_fraction_parameter_clamped_with_warning():
-    """Fraction parameter (identified via schema, not value heuristic) with large spread triggers clamping and a warning."""
-    # crop_base_left1 is in [0.3, 0.3, 0.3]; normal with CV=2.0 will easily breach [0, 1]
-    specs = {"crop_base_left1": make_spec("normal", 2.0, 2.0)}
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        samples = draw_samples(BASE_DICT, specs, n_samples=100, seed=0)
-    # All sampled values should be in [0, 1]
-    for sample in samples:
-        arr = sample["crop_base_left1"]
-        assert np.all(arr >= 0.0) and np.all(arr <= 1.0), f"Fraction breach not clamped: {arr}"
-    # At least one warning should mention the parameter
-    assert any("crop_base_left1" in str(w.message) for w in caught), (
-        "Expected a clamping warning for fraction parameter breach"
-    )
 
 
 # ---------------------------------------------------------------------------

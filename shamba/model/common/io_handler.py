@@ -310,7 +310,7 @@ ________________________________________________________________________________
         Choice(title="Example Soil Model", value=SoilModelType.EXAMPLE),
     ]
 
-    # selected_soil_model = questionary.select(
+    # selected_soil_model = questionary.select( # TODO fixme if multiple soil models added
     #     "Select a soil model:",
     #     choices=soil_models,
     #     default=SoilModelType.ROTH_C
@@ -336,8 +336,10 @@ ________________________________________________________________________________
     monte_carlo = _ask(questionary.confirm("Do you want to run a Monte Carlo analysis?", default=False))
 
     if monte_carlo:
-        n_samples = _ask(questionary.text("Enter the number of Monte Carlo samples to run:", validate=validate_integer, default="1000"))  # TODO: derive a sensible default through analysis
+        n_samples = _ask(questionary.text("Enter the number of Monte Carlo samples to run:", validate=validate_integer, default="1000")) 
         arguments["n-samples"] = int(n_samples)
+        stability_percent = _ask(questionary.text("To run a stability check, enter a non-zero % of additional samples to run (default 10%):", validate = validate_numerical, default = "10"))
+        arguments["stability-samples"] = int(stability_percent)
         distribution_filename = _ask(questionary.text(
             "If you want to use user-specified distributions, enter the name of your file:",
             default="",

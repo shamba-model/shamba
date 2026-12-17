@@ -58,20 +58,17 @@ class SoilParamsSchema(Schema):
     clay_q05 = fields.Float(required=True, validate=lambda v: validate_clay(v))
     clay_q95 = fields.Float(required=True, validate=lambda v: validate_clay(v))
 
-    @validates_schema
-    def validate_quantile_ordering(self, data, **kwargs):
-        errors = []
-        if not (data["Cy0_q05"] <= data["Cy0"] <= data["Cy0_q95"]):
-            errors.append("Cy0_q05 must be <= Cy0 <= Cy0_q95.")
-        if not (data["clay_q05"] <= data["clay"] <= data["clay_q95"]):
-            errors.append("clay_q05 must be <= clay <= clay_q95.")
-        if errors:
-            raise ValidationError(errors)
-
     @post_load
     def build(self, data, **kwargs):
         return SoilParamsData(**data)
 
+def validate_quantile_ordering(data):
+    errors = []
+    if not (data["Cy0_q05"] <= data["Cy0"] <= data["Cy0_q95"]):
+        errors.append("Soil: Cy0_q05 must be <= Cy0 <= Cy0_q95.")
+    if not (data["clay_q05"] <= data["clay"] <= data["clay_q95"]):
+        errors.append("Soil: clay_q05 must be <= clay <= clay_q95.")
+    return errors
 
 def create(soil_params: Dict[str, Any]) -> SoilParamsData:
     """Create soil data.
@@ -102,10 +99,10 @@ def create(soil_params: Dict[str, Any]) -> SoilParamsData:
     }
 
     schema = SoilParamsSchema()
-    errors = schema.validate(params)
+    errors = validate_quantile_ordering(params)
 
-    if errors != {}:
-        print(f"Errors in soil params: {errors}")
+    if errors:
+        raise ValidationError(errors)
 
     return schema.load(params)  # type: ignore
 

@@ -274,7 +274,14 @@ def test_from_vectors_multi_year_stds_correct():
 
 def test_from_vectors_identical_years_std_zero():
     """Multi-year input where all years are identical: stds are zero."""
-    climate = from_vectors([15.0] * 36, [80.0] * 36, [50.0] * 36)
+    # Ten repetitions of non-binary-decimal values reproduce the tiny
+    # residuals that np.std can otherwise return for constant input.
+    climate = from_vectors(
+        [27.7] * 120,
+        [184.37] * 120,
+        [218.24] * 120,
+    )
 
-    assert np.all(climate.temperature_std == pytest.approx(0.0))
-    assert len(climate.temperature_std) == 12
+    np.testing.assert_array_equal(climate.temperature_std, np.zeros(12))
+    np.testing.assert_array_equal(climate.rain_std, np.zeros(12))
+    np.testing.assert_array_equal(climate.evaporation_std, np.zeros(12))

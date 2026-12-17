@@ -10,25 +10,31 @@ from model.common.constants import (
 )
 from math import log as ln
 
-RELATIVE_EF_BURN_STD = 0.3  # relative standard deviation for ef_burn parameters (30% of the mean). Incomplete data, based on available values.
-RELATIVE_CF_STD = 0.4  # relative standard deviation for combustion_factor parameters (40% of the mean). Incomplete data, based on available values.
-TRUNCNORMAL_VOL_ORG_SPREAD = ((0.31-volatile_frac_organic_fertiliser_default)/1.96)/volatile_frac_organic_fertiliser_default  # spread for truncnormal distribution of volatile fraction of organic fertiliser, based on available 95% CI [0.31, 0.00], truncated normal copes with 0 lower bound.
-LOGNORMAL_VOL_SYN_SPREAD = (ln(0.33/0.02)/(2*1.96))  # spread for lognormal distribution of volatile fraction of synthetic fertiliser, based on available data [0.33, 0.02], with 95% confidence interval. NOTE: this gives a spread ~0.72>0.5 and will result in a warning. TODO: confirm this is the best distribution choice
+
+RELATIVE_EF_BURN_CROP_CH4_STD = 2.0/6.8 # relative standard deviation for ef_burn_crop_CH4 (2.0/6.8 = 29 % of the mean). IPCC 2019 V4, Table 2.5
+RELATIVE_EF_BURN_STD = 0.37  # relative standard deviation for other ef_burn parameters (37% of the mean). Incomplete data, expert judgement based on available values.
+RELATIVE_CF_CROP_STD = 0.25  # relative standard deviation for combustion_factor_crop (25% of the mean). Incomplete data, expert judgement based on available values. IPCC 2019 V4, Table 2.6. #TODO what happens if a draw is over 1?
+RELATIVE_CF_TREE_STD = 0.14/0.74 # relative standard deviation for combustion_factor_tree (0.14 / 0.74 = 19 % of the mean). IPCC 2019 V4, Table 2.6.
+EF_N_INPUTS_STD = 0.004/0.01 # relative standard deviation for ef_N_inputs (0.004/0.01 = 40 % of the mean). IPCC 2019 V4, Table 11.3.
+TRIANG_VOL_ORG_MIN_ABS = 0
+TRIANG_VOL_ORG_MAX_ABS = 0.31  # min & max for triangular distribution of volatile fraction of organic fertiliser, based on available data [0.31, 0.00]
+TRIANG_VOL_SYN_MIN_ABS = 0.02
+TRIANG_VOL_SYN_MAX_ABS = 0.33  # min & max for triangular distribution of volatile fraction of synthetic fertiliser, based on available data [0.33, 0.02]
 
 
 MODEL_PARAMETER_DISTRIBUTIONS = {
-    "ef_burn_crop_N2O": DistributionSpec(parameter="ef_burn_crop_N2O", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None),
-    "ef_burn_crop_CH4": DistributionSpec(parameter="ef_burn_crop_CH4", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None),
-    "ef_burn_tree_N2O": DistributionSpec(parameter="ef_burn_tree_N2O", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None),
-    "ef_burn_tree_CH4": DistributionSpec(parameter="ef_burn_tree_CH4", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None),
-    "ef_N_inputs": DistributionSpec(parameter="ef_N_inputs", distribution="normal", spread_lower=0.004/ef_N_inputs_default, spread_upper=0.004/ef_N_inputs_default, min_abs=None),
-    "combustion_factor_crop": DistributionSpec(parameter="combustion_factor_crop", distribution="normal", spread_lower=RELATIVE_CF_STD, spread_upper=RELATIVE_CF_STD, min_abs=None),
-    "combustion_factor_tree": DistributionSpec(parameter="combustion_factor_tree", distribution="normal", spread_lower=RELATIVE_CF_STD, spread_upper=RELATIVE_CF_STD, min_abs=None),
+    "ef_burn_crop_N2O": DistributionSpec(parameter="ef_burn_crop_N2O", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None, max_abs=None),
+    "ef_burn_crop_CH4": DistributionSpec(parameter="ef_burn_crop_CH4", distribution="normal", spread_lower=RELATIVE_EF_BURN_CROP_CH4_STD, spread_upper=RELATIVE_EF_BURN_CROP_CH4_STD, min_abs=None, max_abs=None),
+    "ef_burn_tree_N2O": DistributionSpec(parameter="ef_burn_tree_N2O", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None, max_abs=None),
+    "ef_burn_tree_CH4": DistributionSpec(parameter="ef_burn_tree_CH4", distribution="normal", spread_lower=RELATIVE_EF_BURN_STD, spread_upper=RELATIVE_EF_BURN_STD, min_abs=None, max_abs=None),
+    "ef_N_inputs": DistributionSpec(parameter="ef_N_inputs", distribution="normal", spread_lower=0.004/ef_N_inputs_default, spread_upper=0.004/ef_N_inputs_default, min_abs=None, max_abs=None),
+    "combustion_factor_crop": DistributionSpec(parameter="combustion_factor_crop", distribution="normal", spread_lower=RELATIVE_CF_CROP_STD, spread_upper=RELATIVE_CF_CROP_STD, min_abs=None, max_abs=None),
+    "combustion_factor_tree": DistributionSpec(parameter="combustion_factor_tree", distribution="normal", spread_lower=RELATIVE_CF_TREE_STD, spread_upper=RELATIVE_CF_TREE_STD, min_abs=None, max_abs=None),
     "volatile_frac_synthetic_fertiliser": DistributionSpec(
-        parameter="volatile_frac_synthetic_fertiliser", distribution="lognormal", spread_lower=LOGNORMAL_VOL_SYN_SPREAD, spread_upper=LOGNORMAL_VOL_SYN_SPREAD, min_abs=None
+        parameter="volatile_frac_synthetic_fertiliser", distribution="triangular", spread_lower=None, spread_upper=None, min_abs=TRIANG_VOL_SYN_MIN_ABS, max_abs=TRIANG_VOL_SYN_MAX_ABS
     ),
     "volatile_frac_organic_fertiliser": DistributionSpec(
-        parameter="volatile_frac_organic_fertiliser", distribution="truncated_normal", spread_lower=TRUNCNORMAL_VOL_ORG_SPREAD, spread_upper=TRUNCNORMAL_VOL_ORG_SPREAD, min_abs=None
+        parameter="volatile_frac_organic_fertiliser", distribution="triangular", spread_lower=None, spread_upper=None, min_abs=TRIANG_VOL_ORG_MIN_ABS, max_abs=TRIANG_VOL_ORG_MAX_ABS
         ),
     }
 

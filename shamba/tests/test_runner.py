@@ -16,9 +16,12 @@ from unittest.mock import patch, MagicMock
 from model.monte_carlo.runner import (
     run_monte_carlo,
     summarise_mc_results,
+    write_all_mc_summary_csv,
+    write_mc_metadata,
     write_mc_summary_csv,
 )
 from model.monte_carlo.distribution_handler import DistributionSpec
+from model.soil_models.soil_model_types import SoilModelType
 
 
 class _InProcessExecutor:
@@ -233,6 +236,7 @@ def test_run_monte_carlo_species_distribution_key_does_not_crash_and_perturbs_sp
     spec = DistributionSpec(
         parameter="tree_wood_dens_sp1", distribution="uniform",
         spread_lower=0.2, spread_upper=0.2, min_abs=None,
+        max_abs=None,
     )
 
     with patch("model.monte_carlo.runner.handle_intervention", side_effect=capture), \
@@ -291,6 +295,20 @@ def _make_fake_result(n_years, offset=0.0):
     r.litter_difference = ones + offset
     r.fertiliser_difference = ones + offset
     r.crop_difference = ones + offset
+    # soil stocks
+    soil_model = MagicMock()
+    soil_model.SOC = np.full((n_years, 4), 1.0 + offset)
+    soil_model.soil.iom = 1.0 + offset
+    r.for_soil = soil_model
+    r.base_forward_soil_data = soil_model
+    r.project_forward_soil_data = soil_model
+    # tree stocks and mass balance
+    tree_project = MagicMock()
+    tree_project.stand_biomass = np.full((n_years, 5), 1.0 + offset)
+    tree_project.balance = {
+        key: ones + offset for key in ("in_", "out", "acc", "bal")
+    }
+    r.tree_projects = [tree_project]
     return r
 
 
@@ -304,7 +322,7 @@ def test_summarise_mc_results_column_names():
     summaries = summarise_mc_results(results)
     pools = ["soil", "tree", "fire", "litter", "fertiliser", "crop", "emit"]
     stats = ["mean", "std", "q05", "q25", "q50", "q75", "q95"]
-    for scenario in (summaries.base, summaries.project, summaries.diff):
+    for scenario in (summaries.base_yearly, summaries.project_yearly, summaries.diff_yearly):
         for pool in pools:
             for stat in stats:
                 assert f"{pool}_{stat}" in scenario, f"Missing column {pool}_{stat}"
@@ -314,7 +332,7 @@ def test_summarise_mc_results_all_scenarios_same_keys():
     """base, project, and diff dicts have identical column sets."""
     results = [_make_fake_result(5) for _ in range(3)]
     summaries = summarise_mc_results(results)
-    assert set(summaries.base.keys()) == set(summaries.project.keys()) == set(summaries.diff.keys())
+    assert set(summaries.base_yearly.keys()) == set(summaries.project_yearly.keys()) == set(summaries.diff_yearly.keys())
 
 
 def test_summarise_mc_results_array_length():
@@ -322,7 +340,7 @@ def test_summarise_mc_results_array_length():
     n_years = 7
     results = [_make_fake_result(n_years) for _ in range(4)]
     summaries = summarise_mc_results(results)
-    for scenario in (summaries.base, summaries.project, summaries.diff):
+    for scenario in (summaries.base_yearly, summaries.project_yearly, summaries.diff_yearly):
         for col, arr in scenario.items():
             assert len(arr) == n_years, f"Column {col} has length {len(arr)}, expected {n_years}"
 
@@ -331,12 +349,28 @@ def test_summarise_mc_results_array_length():
 # summarise_mc_results — values
 # ---------------------------------------------------------------------------
 
+def test_summarise_mc_results_pads_shorter_initialisation_runs():
+    """Initialisation stocks are start-padded and the padding is ignored."""
+    results = [_make_fake_result(3), _make_fake_result(3, offset=2.0)]
+    short_initialisation = MagicMock()
+    short_initialisation.SOC = np.ones((2, 4))
+    short_initialisation.soil.iom = 1.0
+    results[0].for_soil = short_initialisation
+
+    soil_stocks = summarise_mc_results(results).soil_stocks
+
+    np.testing.assert_array_equal(
+        soil_stocks["initialisation_DPM_mean"],
+        np.array([3.0, 2.0, 2.0]),
+    )
+
+
 def test_summarise_mc_results_zero_std_when_identical():
     """When all samples are identical, std is zero in every scenario."""
     results = [_make_fake_result(4, offset=1.0) for _ in range(10)]
     summaries = summarise_mc_results(results)
     pools = ["soil", "tree", "fire", "litter", "fertiliser", "crop", "emit"]
-    for scenario in (summaries.base, summaries.project, summaries.diff):
+    for scenario in (summaries.base_yearly, summaries.project_yearly, summaries.diff_yearly):
         for pool in pools:
             np.testing.assert_array_equal(
                 scenario[f"{pool}_std"],
@@ -354,7 +388,7 @@ def test_summarise_mc_results_known_mean():
     # emit_difference per sample = 1 + offset; mean = 1 + mean(offsets)
     expected_mean = 1.0 + np.mean(offsets)
     np.testing.assert_allclose(
-        summaries.diff["emit_mean"],
+        summaries.diff_yearly["emit_mean"],
         np.full(n_years, expected_mean),
         rtol=1e-10,
     )
@@ -367,14 +401,14 @@ def test_summarise_mc_results_q50_is_median():
     results = [_make_fake_result(n_years, offset=o) for o in offsets]
     summaries = summarise_mc_results(results)
     # emit_difference per sample = 1 + offset; median = 1 + 2.0 = 3.0
-    np.testing.assert_allclose(summaries.diff["emit_q50"], np.full(n_years, 3.0), rtol=1e-10)
+    np.testing.assert_allclose(summaries.diff_yearly["emit_q50"], np.full(n_years, 3.0), rtol=1e-10)
 
 
 def test_summarise_mc_results_base_is_zero():
     """Baseline emissions are zero in _make_fake_result; base summary mean should be zero."""
     results = [_make_fake_result(3) for _ in range(5)]
     summaries = summarise_mc_results(results)
-    np.testing.assert_array_equal(summaries.base["emit_mean"], np.zeros(3))
+    np.testing.assert_array_equal(summaries.base_yearly["emit_mean"], np.zeros(3))
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +418,7 @@ def test_summarise_mc_results_base_is_zero():
 def test_write_mc_summary_csv_headers(tmp_path):
     """CSV header row contains 'year' followed by all summary column names."""
     results = [_make_fake_result(3) for _ in range(2)]
-    scenario = summarise_mc_results(results).diff
+    scenario = summarise_mc_results(results).diff_yearly
     out = str(tmp_path / "mc_diff.csv")
     write_mc_summary_csv(scenario, out)
 
@@ -399,7 +433,7 @@ def test_write_mc_summary_csv_row_count(tmp_path):
     """CSV has exactly n_years data rows (plus one header row)."""
     n_years = 5
     results = [_make_fake_result(n_years) for _ in range(2)]
-    scenario = summarise_mc_results(results).diff
+    scenario = summarise_mc_results(results).diff_yearly
     out = str(tmp_path / "mc_diff.csv")
     write_mc_summary_csv(scenario, out)
 
@@ -413,7 +447,7 @@ def test_write_mc_summary_csv_year_column(tmp_path):
     """Year column contains 1, 2, ..., n_years."""
     n_years = 4
     results = [_make_fake_result(n_years) for _ in range(2)]
-    scenario = summarise_mc_results(results).diff
+    scenario = summarise_mc_results(results).diff_yearly
     out = str(tmp_path / "mc_diff.csv")
     write_mc_summary_csv(scenario, out)
 
@@ -424,10 +458,10 @@ def test_write_mc_summary_csv_year_column(tmp_path):
 
 
 def test_write_mc_summary_csv_values_roundtrip(tmp_path):
-    """Values read back from CSV match the summary dict to float precision."""
+    """CSV values match the summary within the five-significant-figure precision."""
     n_years = 3
     results = [_make_fake_result(n_years, offset=float(i)) for i in range(5)]
-    scenario = summarise_mc_results(results).diff
+    scenario = summarise_mc_results(results).diff_yearly
     out = str(tmp_path / "mc_diff.csv")
     write_mc_summary_csv(scenario, out)
 
@@ -436,4 +470,72 @@ def test_write_mc_summary_csv_values_roundtrip(tmp_path):
 
     col = "emit_mean"
     for year_idx, row in enumerate(rows):
-        assert float(row[col]) == pytest.approx(float(scenario[col][year_idx]), rel=1e-9)
+        assert float(row[col]) == pytest.approx(float(scenario[col][year_idx]), rel=1e-4)
+
+
+def test_write_mc_summary_csv_limits_yearly_values_to_five_significant_figures(tmp_path):
+    """Yearly values are written with at most five significant figures."""
+    scenario = {
+        "large": np.array([123.456789]),
+        "small": np.array([0.000123456789]),
+        "negative_zero": np.array([-0.0]),
+    }
+    out = str(tmp_path / "mc_yearly.csv")
+
+    write_mc_summary_csv(scenario, out)
+
+    with open(out, newline="") as f:
+        row = next(csv.DictReader(f))
+
+    assert row == {
+        "year": "1",
+        "large": "123.46",
+        "small": "0.00012346",
+        "negative_zero": "0",
+    }
+
+
+def test_write_mc_summary_csv_limits_scalar_values_to_five_significant_figures(tmp_path):
+    """Scalar total values use the same significant-figure formatting."""
+    scenario = {
+        "large": np.float64(123.456789),
+        "small": np.float64(0.000123456789),
+    }
+    out = str(tmp_path / "mc_total.csv")
+
+    write_mc_summary_csv(scenario, out)
+
+    with open(out, newline="") as f:
+        row = next(csv.DictReader(f))
+
+    assert row == {"large": "123.46", "small": "0.00012346"}
+
+
+def test_write_mc_metadata_reports_roundoff_climate_std_as_zero(tmp_path):
+    """Numerical noise in climate stds is not reported as uncertainty."""
+    climate = FakeClimateData()
+    climate.temperature_std.fill(2.751e-14)
+    climate.rain_std.fill(2.751e-14)
+    climate.evaporation_std.fill(2.751e-14)
+    output_path = tmp_path / "mc_run_metadata.txt"
+
+    write_mc_metadata(
+        output_path=str(output_path),
+        project_name="test",
+        n_samples=10,
+        seed=1,
+        soil_model_type=SoilModelType.ROTH_C,
+        repo_state="test",
+        soil_params=FakeSoilParams(),
+        distribution_dict=False,
+        climate=climate,
+        sample_emission_factors=False,
+        stability_status="Stability checks not run.",
+    )
+
+    metadata = output_path.read_text(encoding="utf-8")
+    for label in ("Temp", "Rain", "evap"):
+        assert (
+            f"Climate {label} : mean monthly std=0 "
+            "(no uncertainty — fixed value)"
+        ) in metadata
