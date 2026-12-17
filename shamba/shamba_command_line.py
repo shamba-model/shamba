@@ -348,7 +348,7 @@ def setup_project_directory(project_name, arguments):
     project_dir = os.path.join(configuration.PROJECT_DIR, project_name)
 
     # Input directory within the project directory
-    input_dir = os.path.join(project_dir, "input")
+    input_dir = os.path.join(project_dir, "raw_input")
 
     # Create the project and input directories
     os.makedirs(input_dir, exist_ok=True)
@@ -412,25 +412,21 @@ def setup_project_directory(project_name, arguments):
 
 
     print(f"Project setup complete. New project directory: {project_dir}")
-    return project_dir
+    return project_dir, input_dir
 
 
 def main(n, arguments):
     project_name = arguments["project-name"]
 
     # Create a new project directory
-    setup_project_directory(project_name, arguments)
+    configuration.SAVE_DIR, configuration.INPUT_DIR = setup_project_directory(project_name, arguments)
 
     # Get soil model
     soil_model_type = arguments["soil-model"]
     ForwardSoilModel = ForwardSoilModule.get_soil_model(soil_model_type)
     InverseSoilModel = InverseSoilModule.get_soil_model(soil_model_type)
 
-    # Setup the project directory constants
-    configuration.SAVE_DIR = os.path.join(configuration.PROJECT_DIR, project_name)
-
-    # specifiying input and output files
-    configuration.INPUT_DIR = os.path.join(configuration.SAVE_DIR, "input")
+    # specifiying output folder (this is overwritten by plot specific folders)
     configuration.OUTPUT_DIR = os.path.join(configuration.SAVE_DIR, "output")
 
     N_PROJ_COHORTS = arguments["n-proj-cohorts"]
@@ -548,22 +544,34 @@ def main(n, arguments):
     # starting plot output number
     st = 1
 
-    dir = Path(configuration.OUTPUT_DIR + "_" + mod_run + "\plot_" + str(n + st))
+    out_dir = Path(configuration.OUTPUT_DIR + "_" + mod_run + "_plot_" + str(n + st))
 
-    if os.path.exists(dir):
-        shutil.rmtree(dir)
-    os.makedirs(dir)
+    if os.path.exists(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
+
+    val_dir = Path(os.path.join(out_dir, "validated_inputs"))
+
+    if os.path.exists(val_dir):
+        shutil.rmtree(val_dir)
+    os.makedirs(val_dir)
+
+    run_dir = Path(os.path.join(out_dir, "single_run"))
+
+    if os.path.exists(run_dir):
+        shutil.rmtree(run_dir)
+    os.makedirs(run_dir)
 
     repo_state = get_repo_state()
     write_run_metadata(
-        str(dir / "run_metadata.txt"),
+        str(run_dir / "run_metadata.txt"),
         soil_model_type,
         repo_state,
         monte_carlo=bool(arguments["n-samples"]),
         deficit_warning=deficit_warning,
     )
 
-    plot_name = str(dir / f"plot_{n + st}")
+    plot_name = str(run_dir / f"plot_{n + st}")
 
     datasets = [
         ("plot", scalar_input_data),
@@ -586,26 +594,26 @@ def main(n, arguments):
 
         data_to_save = np.column_stack(padded)
 
-        out_path = os.path.join(dir, f"validated_{name}_input_data_{st}.csv")
+        out_path = os.path.join(val_dir, f"validated_{name}_input_data_{st}.csv")
         csv_handler.print_csv(file_out=out_path, array=data_to_save, col_names=cols)
 
     if arguments.get("split-input-file-id") is not None:
         cols = list(climate_cover_data.keys())
         data_to_save = np.column_stack([np.asarray(climate_cover_data[k], dtype=float) for k in cols])
-        csv_handler.print_csv(file_out=os.path.join(dir, f"validated_climate_data_{st}.csv"), array=data_to_save, col_names=cols)
+        csv_handler.print_csv(file_out=os.path.join(val_dir, f"validated_climate_data_{st}.csv"), array=data_to_save, col_names=cols)
 
     if distribution_dict is not None:
         cols = list(distribution_handler.DistributionSpec._fields)
         data_to_save = [list(spec) for spec in distribution_dict.values()]
         csv_handler.print_csv(
-            file_out=os.path.join(dir, f"validated_distributions_input_{st}.csv"),
+            file_out=os.path.join(val_dir, f"validated_distributions_input_{st}.csv"),
             array=data_to_save,
             col_names=cols,)
     
     if arguments["n-samples"]:
         n_samples = arguments["n-samples"]
         stability_samples = round((arguments["stability-samples"]/100)*n_samples)
-        mc_dir = dir / "monte_carlo"
+        mc_dir = out_dir / "monte_carlo"
         mc_plot_name = str(mc_dir / f"plot_{n + st}")
         # mc_results contains a list of n-samples Monte Carlo run results, each with base/project emissions and other outputs.
         mc_results = run_monte_carlo(
@@ -949,7 +957,7 @@ def main(n, arguments):
         "crop_difference": intervention_emissions.crop_difference,
     }
 
-    write_emissions_csv(dir, n, st, data)
+    write_emissions_csv(run_dir, n, st, data)
 
     # Plot stuff
     plot_tree_projects(intervention_emissions.tree_projects, plot_name)
