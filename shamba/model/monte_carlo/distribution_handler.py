@@ -238,18 +238,8 @@ def load_distributions(
             )
             parameter_is_known = False
 
-        # --- Validate distribution type is supported ---
         distribution = str(row["distribution"]).strip().lower()
 
-        if distribution not in SUPPORTED_DISTRIBUTIONS:
-            row_errors.append(
-                f"{row_label}: '{distribution}' is not a supported distribution. "
-                f"Choose from: {', '.join(sorted(SUPPORTED_DISTRIBUTIONS))}."
-            )
-            # Can't do distribution-specific checks without a valid type.
-            all_errors.extend(row_errors)
-            continue
-                
         # --- Validate numeric fields are present and numeric ---
 
         min_abs: Optional[float] = None
