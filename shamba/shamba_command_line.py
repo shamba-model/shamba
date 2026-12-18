@@ -660,7 +660,7 @@ def main(n, arguments):
                 for result in mc_results
                 ]
             soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = project_soc_list, obs_data = soil_observations, n_years=N_YEARS)
-            save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=mc_dir, filename=f"plot_{plot_id}_{n_samples}samples_soil_model_validation.csv")
+            save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=mc_dir, filename=f"plot_{n + st}_{n_samples}samples_soil_model_validation.csv")
 
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
@@ -750,7 +750,7 @@ def main(n, arguments):
 
     if soil_observations is not None:
         soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = [intervention_emissions.project_forward_soil_data],obs_data = soil_observations, n_years=N_YEARS)
-        save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=run_dir, filename=f"plot_{plot_id}_model_validation.csv")
+        save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=run_dir, filename=f"plot_{n + st}_model_validation.csv")
 
     # ----------
     # Printing to stdout

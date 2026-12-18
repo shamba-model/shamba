@@ -64,8 +64,9 @@ def read_soil_table(filename: str, plot_id: int) -> tuple[SoilData,Optional[Soil
     if not np.any(plot_data[:, year_i] == 0):
         raise ValueError("No year 0 data in soil csv")
 
-    # TODO: add check for duplicate years
     years = plot_data[:,year_i]
+    if len(set(years)) < len(years):
+        raise ValueError("Duplicate timepoints in soil csv years column")
     soc_mean = plot_data[:, soc_i]
     if plot_data.shape[1] >= 8:
         soc_q05 = plot_data[:,soc_q05_i]

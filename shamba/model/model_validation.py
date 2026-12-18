@@ -123,8 +123,11 @@ def compare_model_measured_delta_soc(forward_soil_models: Sequence[ForwardSoilMo
         pred_deltas = calculate_soc_deltas(forward_soil_models[0], obs_deltas["year_start"], obs_deltas["year_end"])
 
     soc_deltas = obs_deltas | pred_deltas
-    soc_deltas.update({"bias": soc_deltas["pred_deltas"] - soc_deltas["obs_deltas"]})
-    soc_deltas.update({"bias_proportion": soc_deltas["bias"] / soc_deltas["obs_deltas"]}) # TODO: deal with obs_delta = 0
+    soc_deltas["bias"] = soc_deltas["pred_deltas"] - soc_deltas["obs_deltas"]
+    soc_deltas["bias_proportion"] = np.divide(soc_deltas["bias"], 
+                                              soc_deltas["obs_deltas"], 
+                                               out=np.full_like(soc_deltas["obs_deltas"], np.nan, dtype=float),
+                                               where= soc_deltas["obs_deltas"] != 0)
 
     if calculate_overlap:
         overlap = []
