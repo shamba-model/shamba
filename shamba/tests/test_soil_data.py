@@ -29,16 +29,16 @@ FIXTURE_7COL = "shamba/tests/fixtures/soil-info-quantiles.csv"
 
 
 # ---------------------------------------------------------------------------
-# read_soil_table — 3-column CSV
+# read_soil_table — 4-column CSV
 # ---------------------------------------------------------------------------
 
-def test_read_soil_table_3col_returns_soil_data(tmp_path):
-    """3-column CSV: returned SoilData has correct mean values, q05 and q95 
+def test_read_soil_table_4col_returns_soil_data(tmp_path):
+    """4-column CSV: returned SoilData has correct mean values, q05 and q95 
     both equal the mean (no uncertainty)."""
     csv = tmp_path / "soil.csv"
-    csv.write_text("plot_name,Cy0,clay\n0,5.0,36.0\n")
+    csv.write_text("plot_name,year,Cy0,clay\n0,0,5.0,36.0\n")
 
-    result = read_soil_table(str(csv), plot_index=0, plot_id=0)
+    result = read_soil_table(str(csv), plot_id=0)
 
     assert isinstance(result, SoilData)
     assert result.soc.mean == pytest.approx(5.0)
@@ -50,18 +50,18 @@ def test_read_soil_table_3col_returns_soil_data(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# read_soil_table — 7-column CSV
+# read_soil_table — 8-column CSV
 # ---------------------------------------------------------------------------
 
-def test_read_soil_table_7col_reads_quantiles(tmp_path):
-    """7-column CSV: quantiles are read from columns 3–6."""
+def test_read_soil_table_8col_reads_quantiles(tmp_path):
+    """8-column CSV: quantiles are read from columns 4–7."""
     csv = tmp_path / "soil.csv"
     csv.write_text(
-        "plot_name,Cy0,clay,Cy0_q05,Cy0_q95,clay_q05,clay_q95\n"
-        "0,5.0,36.0,3.0,7.5,28.0,44.0\n"
+        "plot_name,year,Cy0,clay,Cy0_q05,Cy0_q95,clay_q05,clay_q95\n"
+        "0,0,5.0,36.0,3.0,7.5,28.0,44.0\n"
     )
 
-    result = read_soil_table(str(csv), plot_index=0, plot_id=0)
+    result = read_soil_table(str(csv), plot_id=0)
 
     assert result.soc.mean == pytest.approx(5.0)
     assert result.soc.q05  == pytest.approx(3.0)
@@ -69,15 +69,6 @@ def test_read_soil_table_7col_reads_quantiles(tmp_path):
     assert result.clay.mean == pytest.approx(36.0)
     assert result.clay.q05  == pytest.approx(28.0)
     assert result.clay.q95  == pytest.approx(44.0)
-
-
-def test_read_soil_table_plot_order_mismatch_raises(tmp_path):
-    """Mismatched plot ID raises a plain-language ValueError."""
-    csv = tmp_path / "soil.csv"
-    csv.write_text("plot_name,Cy0,clay\n99,5.0,36.0\n")
-
-    with pytest.raises(ValueError, match="Plot order"):
-        read_soil_table(str(csv), plot_index=0, plot_id=0)
 
 
 # ---------------------------------------------------------------------------

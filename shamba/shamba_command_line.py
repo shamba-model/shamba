@@ -536,8 +536,8 @@ def main(n, arguments):
     use_soil_api = arguments["use-soil-api"]
     plot_id = vector_input_data["plot_name"] if "plot_name" in vector_input_data else None
     location = get_location(vector_input_data)
-    soil_params = SoilParams.get_soil_params(
-        location=location, use_soil_api=use_soil_api, plot_id=plot_id, plot_index=n)
+    soil_params, soil_observations = SoilParams.get_soil_params(
+        location=location, use_soil_api=use_soil_api, plot_id=plot_id)
 
     # Save stuff
 
@@ -625,7 +625,6 @@ def main(n, arguments):
             create_inverse_soil_model=InverseSoilModel.create,
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
-            plot_index=n,
             sample_emission_factors=arguments["sample-emission-factors"],
             distribution_dict=distribution_dict,
             allometry=allometric_keys,
@@ -731,7 +730,6 @@ def main(n, arguments):
             soil=soil_params,
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
-            plot_index=n,
             allometry=allometric_keys,
             gwp=gwp,
             create_forward_soil_model=ForwardSoilModel.create,

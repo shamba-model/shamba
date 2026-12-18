@@ -22,17 +22,23 @@ class SoilData(NamedTuple):
     soc: SoilQuantiles   # t C ha⁻¹
     clay: SoilQuantiles  # %
 
+class SoilObservations(NamedTuple):
+    year: np.ndarray
+    soc: np.ndarray
+    q05: np.ndarray | None
+    q95: np.ndarray | None
+
 
 API_URL = "https://rest.isric.org/soilgrids/v2.0/"
 
 
-def read_soil_table(filename: str, plot_index: int, plot_id: int) -> SoilData:
+def read_soil_table(filename: str, plot_id: int) -> tuple[SoilData,Optional[SoilObservations]]:
     """Read the soil data from user CSV file.
 
     Accepts two CSV formats:
-    - 3-column: plot_name, Cy0, clay
+    - 4-column: plot_name, year, soc, clay
       Quantiles are set equal to the mean (no uncertainty).
-    - 7-column: plot_name, Cy0, clay, Cy0_q05, Cy0_q95, clay_q05, clay_q95
+    - 8-column: plot_name, year, soc, clay, Cy0_q05, Cy0_q95, clay_q05, clay_q95
       Quantiles are read from columns 3–6.
 
     Data values are validated in soil_params.py.
@@ -40,35 +46,69 @@ def read_soil_table(filename: str, plot_index: int, plot_id: int) -> SoilData:
     data = csv_handler.read_csv(filename)
     data = np.atleast_2d(data)
 
-    if int(data[plot_index, 0].item()) != int(plot_id):
-        raise ValueError("Plot order in soil data does not match input data")
+    plot_name_i = 0
+    year_i = 1
+    soc_i = 2
+    clay_i = 3
+    soc_q05_i = 4
+    soc_q95_i = 5
+    clay_q05_i = 6
+    clay_q95_i = 7
 
-    cy0_mean = data[plot_index, 1]
-    clay_mean = data[plot_index, 2]
+    # Filter data to subset where plot_name = plot_id
+    plot_data = data[data[:,plot_name_i] == plot_id,:]
 
-    if data.shape[1] >= 7:
-        cy0_q05  = data[plot_index, 3]
-        cy0_q95  = data[plot_index, 4]
-        clay_q05 = data[plot_index, 5]
-        clay_q95 = data[plot_index, 6]
+    if len(plot_data[:,plot_name_i]) == 0:
+        raise ValueError("No data in soil csv for plot_name provided")
+
+    if not np.any(plot_data[:, year_i] == 0):
+        raise ValueError("No year 0 data in soil csv")
+
+    # TODO: add check for duplicate years
+    years = plot_data[:,year_i]
+    soc_mean = plot_data[:, soc_i]
+    if plot_data.shape[1] >= 8:
+        soc_q05 = plot_data[:,soc_q05_i]
+        soc_q95 = plot_data[:,soc_q95_i]
+    else:
+        soc_q05 = soc_q95 = None
+    
+    # Extract yr 0 values to run model
+    year_0_row = np.where(years == 0)[0][0] # First of all instances
+    cy0_mean = soc_mean[year_0_row]
+    clay_mean = plot_data[year_0_row, clay_i]
+
+    if plot_data.shape[1] >= 8:
+        cy0_q05  = soc_q05[year_0_row]
+        cy0_q95  = soc_q95[year_0_row]
+        clay_q05 = plot_data[year_0_row, clay_q05_i]
+        clay_q95 = plot_data[year_0_row, clay_q95_i]
     else:
         # No quantile columns: represent zero uncertainty as q05 = q95 = mean.
         cy0_q05 = cy0_q95 = cy0_mean
         clay_q05 = clay_q95 = clay_mean
 
-    return SoilData(
+    model_soildata = SoilData(
         soc=SoilQuantiles(mean=cy0_mean, q05=cy0_q05, q95=cy0_q95),
         clay=SoilQuantiles(mean=clay_mean, q05=clay_q05, q95=clay_q95),
     )
+    validation_soildata = None
+    if len(years) > 1:
+        validation_soildata = SoilObservations(
+            year=years,
+            soc=soc_mean,
+            q05=soc_q05,
+            q95=soc_q95,
+            )
 
+    return model_soildata, validation_soildata
 
 def get_soil_data(
     location_coordinates: Tuple[float, float],
     use_soil_api: bool,
-    plot_index: int,
     plot_id: int,
     filename: str,
-) -> Optional[SoilData]:
+) -> tuple[Optional[SoilData], Optional[SoilObservations]]:
     """Get soil data from soilgrids api or from local csv file."""
     api_response: Optional[Dict[str, Any]] = (
         None
@@ -81,13 +121,14 @@ def get_soil_data(
     if api_response is None:
 
         try:
-            return read_soil_table(
-                plot_index=plot_index, plot_id=plot_id, filename=filename
+            model_soil, observations = read_soil_table(
+            plot_id=plot_id, filename=filename
             )
-        except:
+            return model_soil, observations
+        except Exception as exc:
             raise ValueError(
                 "Soil data not found in API or local file. Please provide local file."
-            )
+            ) from exc
 
     return compose(
         get_soc_and_clay,
@@ -95,7 +136,7 @@ def get_soil_data(
         convert_units_in_api_response,
     )(
         api_response
-    )  # type: ignore
+    ), None # type: ignore
 
 
 class SoilProperty(Enum):
