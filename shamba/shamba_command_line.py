@@ -45,6 +45,7 @@ from model.monte_carlo.runner import (
     write_mc_metadata,
     write_all_mc_summary_csv,
 )
+from model.model_validation import compare_model_measured_delta_soc
 
 _dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(_dir))
@@ -653,6 +654,14 @@ def main(n, arguments):
                   f"    q95 changed by {round(stability_metrics['emit_q95'] * 100,1)} % \n"
                   f"    when {stability_samples} extra samples were run.")
 
+        if soil_observations is not None:
+            project_soc_list = [
+                result.project_forward_soil_data
+                for result in mc_results
+                ]
+            soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = project_soc_list, obs_data = soil_observations, n_years=N_YEARS)
+            print(soc_model_validation)
+
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
             project_name=project_name,
@@ -738,6 +747,10 @@ def main(n, arguments):
             crop_species_data=crop_species_data,
             pool_species_data=pool_species_data,
         )
+
+    if soil_observations is not None:
+        soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = [intervention_emissions.project_forward_soil_data],obs_data = soil_observations, n_years=N_YEARS)
+        print(soc_model_validation)
 
     # ----------
     # Printing to stdout
