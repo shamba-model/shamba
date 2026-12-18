@@ -38,7 +38,7 @@ def test_read_soil_table_4col_returns_soil_data(tmp_path):
     csv = tmp_path / "soil.csv"
     csv.write_text("plot_name,year,Cy0,clay\n0,0,5.0,36.0\n")
 
-    result = read_soil_table(str(csv), plot_id=0)
+    result, _ = read_soil_table(str(csv), plot_id=0)
 
     assert isinstance(result, SoilData)
     assert result.soc.mean == pytest.approx(5.0)
@@ -61,7 +61,7 @@ def test_read_soil_table_8col_reads_quantiles(tmp_path):
         "0,0,5.0,36.0,3.0,7.5,28.0,44.0\n"
     )
 
-    result = read_soil_table(str(csv), plot_id=0)
+    result, _ = read_soil_table(str(csv), plot_id=0)
 
     assert result.soc.mean == pytest.approx(5.0)
     assert result.soc.q05  == pytest.approx(3.0)
