@@ -1,11 +1,14 @@
 import numpy as np
+import os
+from pathlib import Path
 from typing import NamedTuple, Sequence
 from statistics import NormalDist
 from model.soil_models.soil_model_types import ForwardSoilModelData
 from model.common.data_sources.soil import SoilObservations
+from model.common import csv_handler
 # Soil data prep functions
 
-def validate_and_sort_soil_obs(obs_data: SoilObservations, n_years) -> SoilObservations: # TODO: start here - consider validating soil obs (all same length, all valid, all within project timeline etc. Could also move sort in here?)
+def validate_and_sort_soil_obs(obs_data: SoilObservations, n_years) -> SoilObservations:
     years = np.asarray(obs_data.year)
     unique_years = np.unique(years)
     if len(unique_years) != len(years):
@@ -135,10 +138,14 @@ def compare_model_measured_delta_soc(forward_soil_models: Sequence[ForwardSoilMo
                     overlap.append(np.nan)
         soc_deltas.update({"overlap": overlap})
 
-    if is_mc_run:
-        soc_deltas["pred_mean_deltas"] = soc_deltas.pop("pred_deltas")
-
     return soc_deltas
 
 
+def save_comparison_delta_soc(soc_deltas, filepath, filename):
 
+    cols = list(soc_deltas.keys())
+    data = np.column_stack(list(soc_deltas.values()))
+    
+    filepath = Path(os.path.join(filepath,filename))
+
+    csv_handler.print_csv(file_out=filepath, array=data, col_names=cols, print_column=True)

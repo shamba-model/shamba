@@ -45,7 +45,7 @@ from model.monte_carlo.runner import (
     write_mc_metadata,
     write_all_mc_summary_csv,
 )
-from model.model_validation import compare_model_measured_delta_soc
+from model.model_validation import compare_model_measured_delta_soc, save_comparison_delta_soc
 
 _dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(_dir))
@@ -660,7 +660,7 @@ def main(n, arguments):
                 for result in mc_results
                 ]
             soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = project_soc_list, obs_data = soil_observations, n_years=N_YEARS)
-            print(soc_model_validation)
+            save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=mc_dir, filename=f"plot_{plot_id}_{n_samples}samples_soil_model_validation.csv")
 
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
@@ -750,7 +750,7 @@ def main(n, arguments):
 
     if soil_observations is not None:
         soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = [intervention_emissions.project_forward_soil_data],obs_data = soil_observations, n_years=N_YEARS)
-        print(soc_model_validation)
+        save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=run_dir, filename=f"plot_{plot_id}_model_validation.csv")
 
     # ----------
     # Printing to stdout
