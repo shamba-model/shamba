@@ -1,4 +1,4 @@
-"""Tests for monte_carlo/runner.py (Issue 3).
+"""Tests for monte_carlo/runner.py.
 
 Covers:
 - run_monte_carlo returns a list of length n_samples

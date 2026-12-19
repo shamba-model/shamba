@@ -1,5 +1,6 @@
 import numpy as np
 import os
+import warnings
 from pathlib import Path
 from typing import NamedTuple, Sequence
 from statistics import NormalDist
@@ -12,16 +13,32 @@ def validate_and_sort_soil_obs(obs_data: SoilObservations, n_years) -> SoilObser
     years = np.asarray(obs_data.year)
     unique_years = np.unique(years)
     if len(unique_years) != len(years):
+        # should never happen, as this is caught on csv import in read_soil_table()
         raise ValueError("Multiple SOC observations entries for the same year")
     if len(unique_years) < 2:
+        # should never happen, as this is prevented in read_soil_table()
+        # (no data exported unless at least two rows)
         raise ValueError("Must be at least 2 different SOC observation years")
     if not np.all(years == years.astype(int)) or not np.all(years <= n_years):
         raise ValueError("Observation years must be integer project years")
 
     
-    if ((obs_data.q05 is None) != (obs_data.q95 is None)) or (len(obs_data.q05) != len(obs_data.q95) or any(obs_data.q05 > obs_data.q95)):
-        obs_data.q95 = obs_data.q05 = None
-        UserWarning("Incomplete quantile data provided for SOC observations, quantiles have been ignored")
+    q05 = obs_data.q05
+    q95 = obs_data.q95
+    quantiles_invalid = (q05 is None) != (q95 is None)
+    if q05 is not None and q95 is not None:
+        quantiles_invalid |= (
+            len(q05) != len(years)
+            or len(q95) != len(years)
+            or np.any(q05 > q95)
+        )
+    if quantiles_invalid:
+        q05 = q95 = None
+        warnings.warn(
+            "Incomplete quantile data provided for SOC observations, "
+            "quantiles have been ignored",
+            UserWarning,
+        )
 
     years = years.astype(int)
     order = np.argsort(years)
@@ -29,8 +46,8 @@ def validate_and_sort_soil_obs(obs_data: SoilObservations, n_years) -> SoilObser
     return SoilObservations(
         year=years[order],
         soc=obs_data.soc[order],
-        q05=None if obs_data.q05 is None else obs_data.q05[order],
-        q95=None if obs_data.q95 is None else obs_data.q95[order],
+        q05=None if q05 is None else q05[order],
+        q95=None if q95 is None else q95[order],
     )
 
 

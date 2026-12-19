@@ -1,4 +1,4 @@
-"""Tests for soil uncertainty capture (Issue P1).
+"""Tests for soil uncertainty capture.
 
 Covers:
 - read_soil_table: 4-column CSV gives q05=q95=mean; 8-column CSV parsed correctly
