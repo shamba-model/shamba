@@ -1,4 +1,4 @@
-"""Tests for monte_carlo/distribution_handler.py (Issue 1).
+"""Tests for monte_carlo/distribution_handler.py.
 
 Covers:
 - Valid CSV with all seven distribution types loads without errors

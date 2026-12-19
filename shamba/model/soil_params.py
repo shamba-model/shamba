@@ -110,7 +110,6 @@ def create(soil_params: Dict[str, Any]) -> SoilParamsData:
 def get_soil_params(
     location: Tuple[float, float],
     use_soil_api: bool,
-    plot_index,
     plot_id,
     filename="soil-info.csv",
 ):
@@ -120,7 +119,6 @@ def get_soil_params(
     Args:
         location: Tuple of (latitude, longitude) coordinates
         use_soil_api: Whether to use SoilGrids API or local CSV file
-        plot_index: Index of the plot in the data (0-based)
         plot_id: Identifier of the plot
         filename: Name of local CSV file (default: "soil-info.csv")
 
@@ -128,20 +126,20 @@ def get_soil_params(
         SoilParamsData: Soil parameters object
     """
 
-    result: SoilData = get_soil_data(location, use_soil_api, plot_index, plot_id, filename)
+    model_soil, observations_soil = get_soil_data(location, use_soil_api, plot_id, filename)
 
-    if result is None:
+    if model_soil is None:
         raise ValueError("Soil data not found in API or local file. Please provide a local soil file.")
 
     params = {
-        "Cy0":      result.soc.mean,
-        "clay":     result.clay.mean,
-        "Cy0_q05":  result.soc.q05,
-        "Cy0_q95":  result.soc.q95,
-        "clay_q05": result.clay.q05,
-        "clay_q95": result.clay.q95,
+        "Cy0":      model_soil.soc.mean,
+        "clay":     model_soil.clay.mean,
+        "Cy0_q05":  model_soil.soc.q05,
+        "Cy0_q95":  model_soil.soc.q95,
+        "clay_q05": model_soil.clay.q05,
+        "clay_q95": model_soil.clay.q95,
     }
-    return create(params)
+    return create(params), observations_soil
 
 
 def print_to_stdout(soil_params):

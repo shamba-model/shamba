@@ -45,6 +45,7 @@ from model.monte_carlo.runner import (
     write_mc_metadata,
     write_all_mc_summary_csv,
 )
+from model.model_validation import compare_model_measured_delta_soc, save_comparison_delta_soc
 
 _dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(_dir))
@@ -536,8 +537,8 @@ def main(n, arguments):
     use_soil_api = arguments["use-soil-api"]
     plot_id = vector_input_data["plot_name"] if "plot_name" in vector_input_data else None
     location = get_location(vector_input_data)
-    soil_params = SoilParams.get_soil_params(
-        location=location, use_soil_api=use_soil_api, plot_id=plot_id, plot_index=n)
+    soil_params, soil_observations = SoilParams.get_soil_params(
+        location=location, use_soil_api=use_soil_api, plot_id=plot_id)
 
     # Save stuff
 
@@ -625,7 +626,6 @@ def main(n, arguments):
             create_inverse_soil_model=InverseSoilModel.create,
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
-            plot_index=n,
             sample_emission_factors=arguments["sample-emission-factors"],
             distribution_dict=distribution_dict,
             allometry=allometric_keys,
@@ -653,6 +653,14 @@ def main(n, arguments):
             stability_status += (f"\n    q05 changed by {round(stability_metrics['emit_q05'] * 100,1)} % \n"
                   f"    q95 changed by {round(stability_metrics['emit_q95'] * 100,1)} % \n"
                   f"    when {stability_samples} extra samples were run.")
+
+        if soil_observations is not None:
+            project_soc_list = [
+                result.project_forward_soil_data
+                for result in mc_results
+                ]
+            soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = project_soc_list, obs_data = soil_observations, n_years=N_YEARS)
+            save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=mc_dir, filename=f"plot_{n + st}_{n_samples}samples_soil_model_validation.csv")
 
         write_mc_metadata(
             output_path=str(mc_dir / "mc_run_metadata.txt"),
@@ -731,7 +739,6 @@ def main(n, arguments):
             soil=soil_params,
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
-            plot_index=n,
             allometry=allometric_keys,
             gwp=gwp,
             create_forward_soil_model=ForwardSoilModel.create,
@@ -740,6 +747,10 @@ def main(n, arguments):
             crop_species_data=crop_species_data,
             pool_species_data=pool_species_data,
         )
+
+    if soil_observations is not None:
+        soc_model_validation = compare_model_measured_delta_soc(forward_soil_models = [intervention_emissions.project_forward_soil_data],obs_data = soil_observations, n_years=N_YEARS)
+        save_comparison_delta_soc(soc_deltas=soc_model_validation, filepath=run_dir, filename=f"plot_{n + st}_model_validation.csv")
 
     # ----------
     # Printing to stdout

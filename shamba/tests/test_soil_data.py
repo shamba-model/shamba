@@ -1,7 +1,7 @@
-"""Tests for soil uncertainty capture (Issue P1).
+"""Tests for soil uncertainty capture.
 
 Covers:
-- read_soil_table: 3-column CSV gives q05=q95=mean; 7-column CSV parsed correctly
+- read_soil_table: 4-column CSV gives q05=q95=mean; 8-column CSV parsed correctly
 - process_data: API response extracts all three quantiles with correct depth weighting
 - get_soc_and_clay: missing SOC or clay raises plain-language errors
 - SoilParamsData quantile fields populated correctly via get_soil_params / create
@@ -24,21 +24,22 @@ from model.soil_params import SoilParamsData, create
 # Fixtures
 # ---------------------------------------------------------------------------
 
-FIXTURE_3COL = "shamba/tests/fixtures/soil-info.csv"
-FIXTURE_7COL = "shamba/tests/fixtures/soil-info-quantiles.csv"
+FIXTURE_4COL = "shamba/tests/fixtures/soil-info.csv"
+FIXTURE_8COL = "shamba/tests/fixtures/soil-info-quantiles.csv"
 
 
 # ---------------------------------------------------------------------------
-# read_soil_table — 3-column CSV
+# read_soil_table — 4-column CSV
 # ---------------------------------------------------------------------------
 
-def test_read_soil_table_3col_returns_soil_data(tmp_path):
-    """3-column CSV: returned SoilData has correct mean values, q05 and q95 
-    both equal the mean (no uncertainty)."""
+def test_read_soil_table_4col_returns_soil_data(tmp_path):
+    """4-column one row CSV: returned SoilData has correct mean values, 
+    q05 and q95 both equal the mean (no uncertainty).
+    No validation data is returned"""
     csv = tmp_path / "soil.csv"
-    csv.write_text("plot_name,Cy0,clay\n0,5.0,36.0\n")
+    csv.write_text("plot_name,year,Cy0,clay\n0,0,5.0,36.0\n")
 
-    result = read_soil_table(str(csv), plot_index=0, plot_id=0)
+    result, validation_data = read_soil_table(str(csv), plot_id=0)
 
     assert isinstance(result, SoilData)
     assert result.soc.mean == pytest.approx(5.0)
@@ -47,21 +48,23 @@ def test_read_soil_table_3col_returns_soil_data(tmp_path):
     assert result.soc.q95 == pytest.approx(result.soc.mean)
     assert result.clay.q05 == pytest.approx(result.clay.mean)
     assert result.clay.q95 == pytest.approx(result.clay.mean)
+    assert validation_data is None
 
 
 # ---------------------------------------------------------------------------
-# read_soil_table — 7-column CSV
+# read_soil_table — 8-column CSV
 # ---------------------------------------------------------------------------
 
-def test_read_soil_table_7col_reads_quantiles(tmp_path):
-    """7-column CSV: quantiles are read from columns 3–6."""
+def test_read_soil_table_8col_reads_quantiles(tmp_path):
+    """8-column CSV: quantiles are read from columns 4–7."""
     csv = tmp_path / "soil.csv"
     csv.write_text(
-        "plot_name,Cy0,clay,Cy0_q05,Cy0_q95,clay_q05,clay_q95\n"
-        "0,5.0,36.0,3.0,7.5,28.0,44.0\n"
+        "plot_name,year,soc,clay,soc_q05,soc_q95,clay_q05,clay_q95\n"
+        "0,0,5.0,36.0,3.0,7.5,28.0,44.0\n"
+        "0,5,7.0,36.0,4.0,8,28.0,44.0\n"
     )
 
-    result = read_soil_table(str(csv), plot_index=0, plot_id=0)
+    result, validation_data = read_soil_table(str(csv), plot_id=0)
 
     assert result.soc.mean == pytest.approx(5.0)
     assert result.soc.q05  == pytest.approx(3.0)
@@ -69,15 +72,35 @@ def test_read_soil_table_7col_reads_quantiles(tmp_path):
     assert result.clay.mean == pytest.approx(36.0)
     assert result.clay.q05  == pytest.approx(28.0)
     assert result.clay.q95  == pytest.approx(44.0)
+    assert len(validation_data.soc) == 2
+    assert np.array_equal(validation_data.year, [0,5])
+    assert np.array_equal(validation_data.soc, [5,7])
+    assert np.array_equal(validation_data.q05, [3,4])
+    assert np.array_equal(validation_data.q95, [7.5,8])
 
-
-def test_read_soil_table_plot_order_mismatch_raises(tmp_path):
-    """Mismatched plot ID raises a plain-language ValueError."""
+def test_read_soil_table_8col_errors_duplicate_years(tmp_path):
+    """8-column CSV: quantiles are read from columns 4–7."""
     csv = tmp_path / "soil.csv"
-    csv.write_text("plot_name,Cy0,clay\n99,5.0,36.0\n")
+    csv.write_text(
+        "plot_name,year,soc,clay,soc_q05,soc_q95,clay_q05,clay_q95\n"
+        "0,0,5.0,36.0,3.0,7.5,28.0,44.0\n"
+        "0,0,7.0,36.0,4.0,8,28.0,44.0\n"
+    )
 
-    with pytest.raises(ValueError, match="Plot order"):
-        read_soil_table(str(csv), plot_index=0, plot_id=0)
+    with pytest.raises(ValueError, match="Duplicate"):
+        read_soil_table(str(csv), plot_id=0)
+
+def test_read_soil_table_8col_errors_duplicate_years(tmp_path):
+    """8-column CSV: quantiles are read from columns 4–7."""
+    csv = tmp_path / "soil.csv"
+    csv.write_text(
+        "plot_name,year,soc,clay,soc_q05,soc_q95,clay_q05,clay_q95\n"
+        "0,1,5.0,36.0,3.0,7.5,28.0,44.0\n"
+        "0,5,7.0,36.0,4.0,8,28.0,44.0\n"
+    )
+
+    with pytest.raises(ValueError, match="No year 0"):
+        read_soil_table(str(csv), plot_id=0)
 
 
 # ---------------------------------------------------------------------------

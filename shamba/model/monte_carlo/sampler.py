@@ -1,7 +1,7 @@
 """Draw N perturbed input dicts from a base dict and validated distribution specs.
 
 Also provides sample_soil_params() and sample_climate_params() for drawing from
-uncertainty stored in SoilParamsData and ClimateData (Issues P1/P2).
+uncertainty stored in SoilParamsData and ClimateData.
 """
 
 import warnings
