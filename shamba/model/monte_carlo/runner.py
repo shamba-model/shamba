@@ -33,7 +33,6 @@ class SampleArgs(NamedTuple):
     create_inverse_soil_model: Callable
     n_proj_cohorts: int
     n_base_cohorts: int
-    plot_index: int
     soil_params: SoilParams.SoilParamsData
     climate: ClimateData
     tree_species_data: Dict[int, Dict]
@@ -105,7 +104,6 @@ def _run_single_sample(arguments: SampleArgs):
         create_inverse_soil_model=arguments.create_inverse_soil_model,
         n_proj_cohorts=arguments.n_proj_cohorts,
         n_base_cohorts=arguments.n_base_cohorts,
-        plot_index=arguments.plot_index,
         allometry=arguments.allometry,
         gwp=arguments.gwp,
         emission_factors=arguments.emission_factors,
@@ -125,7 +123,6 @@ def run_monte_carlo(
     create_inverse_soil_model: Callable,
     n_proj_cohorts: int,
     n_base_cohorts: int,
-    plot_index: int,
     tree_species_data: Dict[int, Dict],
     crop_species_data: Dict[int, Dict],
     pool_species_data: Dict[int, Dict],
@@ -247,7 +244,6 @@ def run_monte_carlo(
                     create_inverse_soil_model=create_inverse_soil_model,
                     n_proj_cohorts=n_proj_cohorts,
                     n_base_cohorts=n_base_cohorts,
-                    plot_index=plot_index,
                     soil_params=soil_samples_batch[i],
                     climate=climate_samples_batch[i],
                     soil_model_params=soil_model_samples_batch[i],

@@ -146,11 +146,10 @@ def test_split_file_full_run_matches_single_row(tmp_path, monkeypatch):
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_climate_api=False,
     )
-    soil = SoilParams.get_soil_params(
+    soil, _ = SoilParams.get_soil_params(
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_soil_api=False,
         plot_id=0,
-        plot_index=0,
     )
 
     common_kwargs = dict(
@@ -158,7 +157,6 @@ def test_split_file_full_run_matches_single_row(tmp_path, monkeypatch):
         soil = soil,
         n_proj_cohorts=N_COHORTS,
         n_base_cohorts=N_COHORTS,
-        plot_index=0,
         allometry=ALLOMETRIC_KEYS,
         create_forward_soil_model=forward_model.create,
         create_inverse_soil_model=inverse_model.create,

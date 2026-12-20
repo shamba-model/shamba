@@ -616,7 +616,6 @@ def handle_intervention(
     create_inverse_soil_model,
     n_proj_cohorts: int,
     n_base_cohorts: int,
-    plot_index: int,
     tree_species_data: Dict[int, Dict],
     crop_species_data: Dict[int, Dict],
     pool_species_data: Dict[int, Dict],
