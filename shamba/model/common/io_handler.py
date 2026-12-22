@@ -45,6 +45,7 @@ def _print_run_summary(arguments):
         rows.append(("Input file", arguments.get("input-file-name", "")))
     rows += [
         ("Use climate API", arguments["use-climate-api"]),
+        ("Use climate forecasts", arguments.get("use-climate-forecasts") if arguments["use-climate-forecasts"] is not None else "NA - climate API not used"),
         ("Use soil API", arguments["use-soil-api"]),
         ("Tree cohorts", arguments["n-proj-cohorts"]),
         ("Allometric keys", ", ".join(str(k) for k in arguments["allometric-keys"])),
@@ -55,8 +56,10 @@ def _print_run_summary(arguments):
     if arguments.get("n-samples"):
         rows += [
             ("Monte Carlo samples", arguments["n-samples"]),
+            ("Stability proportion", arguments["stability-samples"]),
             ("Distribution file", arguments.get("distribution-file-name") or "(none)"),
             ("Sample emission factors", arguments["sample-emission-factors"]),
+            ("Model climate forecast uncertainty", arguments.get("model-climate-uncertainty") if arguments["model-climate-uncertainty"] is not None else "NA - climate forecasts not used"),
             ("Seed", arguments["seed"] if arguments["seed"] is not None else "(random)"),
         ]
     else:
@@ -252,8 +255,16 @@ ________________________________________________________________________________
 
     # Prompt for use-{climate|soil}-api (boolean)
     use_climate_api = _ask(questionary.confirm("Use API for climate data?", default=DEFAULT_USE_CLIMATE_API))
-    use_soil_api = _ask(questionary.confirm("Use API for soil data?", default=DEFAULT_USE_SOIL_API))
     arguments["use-climate-api"] = use_climate_api
+    use_climate_forecasts = False
+    if use_climate_api:
+        use_climate_forecasts = _ask(questionary.confirm("Use modelled climate forecast data instead of historical observations?", 
+                                                         default=DEFAULT_USE_CLIMATE_API))
+        arguments["use-climate-forecasts"] = use_climate_forecasts
+    else:
+        arguments["use-climate-forecasts"] = None
+    
+    use_soil_api = _ask(questionary.confirm("Use API for soil data?", default=DEFAULT_USE_SOIL_API))
     arguments["use-soil-api"] = use_soil_api
 
     # Prompt for n_{}_cohorts
@@ -346,6 +357,10 @@ ________________________________________________________________________________
         ))
         arguments["distribution-file-name"] = distribution_filename if distribution_filename.strip() else None
         arguments["sample-emission-factors"] = _ask(questionary.confirm("Do you want to include uncertainty of emission factors?", default=False))
+        if use_climate_forecasts:
+            arguments["model-climate-uncertainty"] = _ask(questionary.confirm("Do you want to model climate change forecast uncertainty?", default=False))
+        else:
+            arguments["model-climate-uncertainty"] = None
         seed_str = _ask(questionary.text(
             "Enter a random seed for reproducibility (leave blank for a random run):",
             default="",
