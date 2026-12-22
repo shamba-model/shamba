@@ -285,7 +285,8 @@ class GetSoilCarbonReturnData(NamedTuple):
 
 def get_soil_carbon_data(
     no_of_years: int,
-    climate: Climate.ClimateData,
+    fwd_climate: Climate.ClimateData,
+    past_climate: Climate.ClimateData,
     soil: SoilParams.SoilParamsData,
     inverse_soil_model: InverseSoilModelData,
     fire_base: np.ndarray,
@@ -310,7 +311,7 @@ def get_soil_carbon_data(
     # Solve to y=0
     for_soil = create_forward_soil_model(
         soil,
-        climate,
+        past_climate,
         cover_base,
         no_of_years=no_of_years,
         Ci=inverse_soil_model.eq_C,
@@ -323,7 +324,7 @@ def get_soil_carbon_data(
     # Soil carbon for baseline and project
     base_forward_soil_data = create_forward_soil_model(
         soil=soil,
-        climate=climate,
+        climate=fwd_climate,
         cover=cover_base,
         Ci=for_soil.SOC[-1],
         no_of_years=no_of_years,
@@ -336,7 +337,7 @@ def get_soil_carbon_data(
 
     project_forward_soil_data = create_forward_soil_model(
         soil,
-        climate,
+        fwd_climate,
         cover_proj,
         Ci=for_soil.SOC[-1],
         no_of_years=no_of_years,
@@ -634,8 +635,14 @@ def handle_intervention(
     # ----------
     # SOIL EQUILIBRIUM SOLVE
     # ----------
-
-    inverse_soil_model = create_inverse_soil_model(soil, climate, **soil_model_kwargs)
+    # Past climate is always stored in the first 12 items of each vector. 
+    # It may or may not be the same as forward climate.
+    past_climate = Climate.ClimateData(
+        temperature = climate.temperature[:12],
+        rain = climate.rain[:12],
+        evaporation = climate.evaporation[:12]
+    )
+    inverse_soil_model = create_inverse_soil_model(soil, past_climate, **soil_model_kwargs)
 
     # ----------
     # MODEL DATA
@@ -722,7 +729,8 @@ def handle_intervention(
     # ----------
     soil_carbon_data = get_soil_carbon_data(
         no_of_years=no_of_years,
-        climate=climate,
+        fwd_climate=climate, # TODO: confirm that this is correct: fwd_climate includes past_climate
+        past_climate = past_climate,
         soil=soil,
         inverse_soil_model=inverse_soil_model,
         fire_base=fire_model_data.fire_base,
