@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 from datetime import datetime
 from collections import defaultdict
 import requests
@@ -9,8 +10,17 @@ from model.common.data_sources.helpers import return_none_on_exception
 
 MONTHS_COUNT = 12
 
-API_URL = "https://archive-api.open-meteo.com/v1/archive"
-
+ARCHIVE_API_URL = "https://archive-api.open-meteo.com/v1/archive"
+CLIMATE_API_URL = "https://climate-api.open-meteo.com/v1/climate"
+CLIMATE_MODELS = [
+    "CMCC_CM2_VHR4",
+    "FGOALS_f3_H",
+    "HiRAM_SIT_HR",
+    "MRI_AGCM3_2_S",
+    "EC_Earth3P_HR",
+    "MPI_ESM1_2_XR",
+    "NICAM16_8S",
+]
 
 def aggregate_daily_to_monthly(
     daily_values: np.ndarray,
@@ -45,7 +55,7 @@ def aggregate_daily_to_monthly(
     return np.array(result)
 
 
-def get_climate_data(
+def get_climate_historical_data(
     longitude: float, latitude: float
 ) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """
@@ -66,7 +76,7 @@ def get_climate_data(
     start_date = datetime(start_year, 1, 1).strftime("%Y-%m-%d")
     end_date = datetime(last_full_year, 12, 31).strftime("%Y-%m-%d")
 
-    api_response = get_weather_forecast(
+    api_response = get_weather_history(
         latitude=latitude,
         longitude=longitude,
         daily_params=[
@@ -96,9 +106,88 @@ def get_climate_data(
 
     return temp, rain, evap
 
+def get_climate_forecast_data(
+    longitude: float, latitude: float
+) -> Optional[Tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[str]]]:
+    """
+    Get climate data for a given location from the Open-Meteo climate change API.
+
+    Returns temperature, rain, and evap arrays for each climate model. Each
+    array contains the 12 monthly averages for 2015-2038, followed by monthly
+    data for 2027-2050, for a total length of 12 * (1 + 24) = 300.
+
+    Returns None if the API call fails.
+
+    Note: PET-to-evaporation conversion (/ 0.75) is applied in climate.py
+    from_location(), so evap values here are in PET units.
+    """
+
+    start_date = datetime(2015, 1, 1).strftime("%Y-%m-%d")
+    end_date = datetime(2050, 12, 31).strftime("%Y-%m-%d")
+
+    api_response = get_weather_future(
+        latitude=latitude,
+        longitude=longitude,
+        daily_params=[
+            "temperature_2m_mean",
+            "rain_sum",
+            "et0_fao_evapotranspiration",
+        ],
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+    if api_response is None:
+        return None
+
+    daily_data = api_response["daily"]
+    date_strings: List[str] = daily_data["time"]
+
+    models_temp = []
+    models_rain = []
+    models_evap = []
+
+    def prepend_monthly_average(monthly_values: np.ndarray) -> np.ndarray:
+        """Prefix 2027--2050 data with the 2015--2038 monthly climatology."""
+        climatology_years = 2038 - 2015 + 1
+        forecast_start_index = (2027 - 2015) * MONTHS_COUNT
+        monthly_average = monthly_values[
+            :climatology_years * MONTHS_COUNT
+        ].reshape(climatology_years, MONTHS_COUNT).mean(axis=0)
+        return np.concatenate((monthly_average, monthly_values[forecast_start_index:]))
+
+    for model in CLIMATE_MODELS:
+        models_temp.append(
+            prepend_monthly_average(
+                aggregate_daily_to_monthly(
+                    np.array(daily_data[f"temperature_2m_mean_{model}"]),
+                    date_strings,
+                    np.mean,
+                )
+            )
+        )
+        models_rain.append(
+            prepend_monthly_average(
+                aggregate_daily_to_monthly(
+                    np.array(daily_data[f"rain_sum_{model}"]), date_strings, np.sum
+                )
+            )
+        )
+        models_evap.append(
+            prepend_monthly_average(
+                aggregate_daily_to_monthly(
+                    np.array(daily_data[f"et0_fao_evapotranspiration_{model}"]),
+                    date_strings,
+                    np.sum,
+                )
+            )
+        )
+
+    return models_temp, models_rain, models_evap, CLIMATE_MODELS
+
 
 @return_none_on_exception(requests.RequestException, socket.gaierror)
-def get_weather_forecast(
+def get_weather_history(
     latitude: float,
     longitude: float,
     daily_params: List[str],
@@ -115,5 +204,29 @@ def get_weather_forecast(
         "timezone": "GMT",
     }
 
-    response = requests.get(API_URL, params=params)
+    response = requests.get(ARCHIVE_API_URL, params=params)
+    # response.raise_for_status()
+    return response.json()
+
+@return_none_on_exception(requests.RequestException, socket.gaierror)
+def get_weather_future(
+    latitude: float,
+    longitude: float,
+    daily_params: List[str],
+    start_date: str,
+    end_date: str,
+) -> Optional[List[Dict[str, Any]]]:
+    params = {
+        "latitude": latitude,
+        "longitude": longitude,
+        "daily": ",".join(daily_params),
+        "models": ",".join(CLIMATE_MODELS),
+        "start_date": start_date,
+        "end_date": end_date,
+        "timezone": "GMT",
+    }
+
+    response = requests.get(CLIMATE_API_URL, params=params)
+    # response.raise_for_status()
+
     return response.json()
