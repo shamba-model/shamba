@@ -19,10 +19,6 @@ import model.soil_params as SoilParams
 from model.climate import ClimateData
 from model.soil_models.soil_model_params import SoilModelParams
 
-# Climate parameter keys — perturbation is applied as a multiplicative scalar
-# to preserve the seasonal structure of the monthly vector.
-_CLIMATE_KEYS = frozenset({"temp", "rain", "evap"})
-
 _FRACTION_TYPES = frozenset({"proportion", "scalar proportion"})
 _NON_NEGATIVE_TYPES = frozenset({"non-negative float"})
 
@@ -33,11 +29,6 @@ def _effective_spread(
 ) -> float:
     """Apply a relative spread fraction to a mean."""
     return abs(base_mean) * fraction
-
-def _base_mean(base_value) -> float:
-    """Scalar mean of a base value — handles both scalars and numpy arrays."""
-    arr = np.asarray(base_value, dtype=float).ravel()
-    return float(np.mean(arr))
 
 def _is_sample_valid(sample: float, param: str, errors) -> bool:
     """Check if a drawn sample is valid for the parameter type.
@@ -265,32 +256,20 @@ def draw_samples(
         for param, spec in distributions.items():
             base_value = base_input_dict[param]
             arr = np.asarray(base_value, dtype=float)
-            if param in _CLIMATE_KEYS: # TODO:NEXT climate pathways work - this is different from sample_climate_params()
-                # Exception: draw one multiplicative scalar from the vector mean and
-                # apply to the whole monthly vector, preserving the seasonal structure.
-                bm = _base_mean(base_value)
-                drawn = _draw_one(spec, bm, rng)
-                if isinstance(drawn, float):
-                    ratio = drawn / bm if bm != 0.0 else 1.0
-                    sample[param] = arr * ratio
+            # Draw independently per element, scaling spread to each element's
+            # own value. This preserves the relative uncertainty across years:
+            # a 20% CV on [5, 6, 7] gives stds of [1.0, 1.2, 1.4].
+            perturbed = []
+            for elem in arr.ravel():
+                one_sample = _draw_one(spec, float(elem), rng)
+                if isinstance(one_sample, float):
+                    perturbed.append(one_sample)
                 else:
-                    sample[param] = np.full(arr.shape, np.nan)
-                    errors.extend(str(error) for error in drawn)
-            else:
-                # Draw independently per element, scaling spread to each element's
-                # own value. This preserves the relative uncertainty across years:
-                # a 20% CV on [5, 6, 7] gives stds of [1.0, 1.2, 1.4].
-                perturbed = []
-                for elem in arr.ravel():
-                    one_sample = _draw_one(spec, float(elem), rng)
-                    if isinstance(one_sample, float):
-                        perturbed.append(one_sample)
-                    else:
-                        perturbed.append(np.nan)
-                        errors.extend(str(error) for error in one_sample)
+                    perturbed.append(np.nan)
+                    errors.extend(str(error) for error in one_sample)
                         
-                perturbed = np.asarray(perturbed).reshape(arr.shape)
-                sample[param] = perturbed
+            perturbed = np.asarray(perturbed).reshape(arr.shape)
+            sample[param] = perturbed
 
         samples.append(sample)
     if len(errors) > 0:
