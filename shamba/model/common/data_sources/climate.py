@@ -4,6 +4,7 @@ from datetime import datetime
 from collections import defaultdict
 import requests
 import socket
+import time
 from typing import List, Any, Dict, Optional, Tuple
 
 from model.common.data_sources.helpers import return_none_on_exception
@@ -21,6 +22,9 @@ CLIMATE_MODELS = [
     "MPI_ESM1_2_XR",
     "NICAM16_8S",
 ]
+
+REQUEST_TIMEOUT = (10, 180)
+MAX_REQUEST_ATTEMPTS = 3
 
 def aggregate_daily_to_monthly(
     daily_values: np.ndarray,
@@ -215,7 +219,7 @@ def get_weather_future(
     daily_params: List[str],
     start_date: str,
     end_date: str,
-) -> Optional[List[Dict[str, Any]]]:
+) -> Optional[Dict[str, Any]]:
     params = {
         "latitude": latitude,
         "longitude": longitude,
@@ -226,7 +230,18 @@ def get_weather_future(
         "timezone": "GMT",
     }
 
-    response = requests.get(CLIMATE_API_URL, params=params)
-    # response.raise_for_status()
+    for attempt in range(MAX_REQUEST_ATTEMPTS):
+        try:
+            response = requests.get(
+                CLIMATE_API_URL,
+                params=params,
+                timeout=REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            return response.json()
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == MAX_REQUEST_ATTEMPTS - 1:
+                raise
+            time.sleep(2**attempt)
 
-    return response.json()
+    return None
