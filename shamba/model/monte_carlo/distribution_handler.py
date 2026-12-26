@@ -234,7 +234,8 @@ def load_distributions(
         if parameter in CLIMATE_PARAMETERS:
             row_errors.append(
                 f"{row_label}: climate parameters cannot be specified in distributions.csv. "
-                "Provide climate uncertainty through the climate input instead."
+                "Provide climate uncertainty through the climate-focused input file instead," \
+                "or use the climate forecasts API option."
             )
             parameter_is_known = False
         elif parameter in base_input_dict:
