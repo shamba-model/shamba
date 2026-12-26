@@ -1,5 +1,4 @@
 import numpy as np
-import pandas as pd
 from datetime import datetime
 from collections import defaultdict
 import requests
@@ -37,6 +36,7 @@ def aggregate_daily_to_monthly(
 
     Args:
         daily_values: 1-D array of daily values, aligned with date_strings.
+            Missing values (``None`` in API responses) are ignored.
         date_strings: list of ISO date strings (e.g. "1995-01-15") from the API.
         aggregate_fn: applied to daily values within each (year, month), e.g.
             np.mean for temperature, np.sum for rain/ET.
@@ -45,16 +45,18 @@ def aggregate_daily_to_monthly(
         Flat array of length 12 * n_years.
     """
     year_month_vals: Dict[Tuple[int, int], List[float]] = defaultdict(list)
+    years = set()
     for date_str, val in zip(date_strings, daily_values):
         year, month = int(date_str[:4]), int(date_str[5:7])
-        year_month_vals[(year, month)].append(float(val))
+        years.add(year)
+        if val is not None:
+            year_month_vals[(year, month)].append(float(val))
 
-    years = sorted({y for y, m in year_month_vals})
     result = []
-    for year in years:
+    for year in sorted(years):
         for month in range(1, 13):
             vals = year_month_vals.get((year, month), [])
-            result.append(float(aggregate_fn(vals)) if vals else 0.0)
+            result.append(float(aggregate_fn(vals)) if vals else np.nan)
 
     return np.array(result)
 
@@ -117,8 +119,9 @@ def get_climate_forecast_data(
     Get climate data for a given location from the Open-Meteo climate change API.
 
     Returns temperature, rain, and evap arrays for each climate model. Each
-    array contains the 12 monthly averages for 2015-2038, followed by monthly
-    data for 2027-2050, for a total length of 12 * (1 + 24) = 300.
+    array contains the 12 monthly averages for 2015-2038, followed by complete
+    forecast years from 2027 onward. The requested end year is 2050, but an
+    incomplete trailing year is omitted.
 
     Returns None if the API call fails.
 
@@ -134,12 +137,16 @@ def get_climate_forecast_data(
         longitude=longitude,
         daily_params=[
             "temperature_2m_mean",
-            "rain_sum",
-            "et0_fao_evapotranspiration",
+            "precipitation_sum",
+            "et0_fao_evapotranspiration_sum",
         ],
         start_date=start_date,
         end_date=end_date,
     )
+    # NB: this is different from historical API, which uses rain_sum.
+    # Two of the seven climate forecast models do not include rain_sum.
+    # All seven include precipitation_sum. Since SHAMBA is focused on tropical
+    # lowland areas, it is unlikely that the addition of snow will affect results.
 
     if api_response is None:
         return None
@@ -147,47 +154,65 @@ def get_climate_forecast_data(
     daily_data = api_response["daily"]
     date_strings: List[str] = daily_data["time"]
 
-    models_temp = []
-    models_rain = []
-    models_evap = []
-
-    def prepend_monthly_average(monthly_values: np.ndarray) -> np.ndarray:
-        """Prefix 2027--2050 data with the 2015--2038 monthly climatology."""
-        climatology_years = 2038 - 2015 + 1
-        forecast_start_index = (2027 - 2015) * MONTHS_COUNT
-        monthly_average = monthly_values[
-            :climatology_years * MONTHS_COUNT
-        ].reshape(climatology_years, MONTHS_COUNT).mean(axis=0)
-        return np.concatenate((monthly_average, monthly_values[forecast_start_index:]))
+    model_results = []
+    utilised_climate_models = []
+    climatology_years = 2038 - 2015 + 1
+    climatology_months = climatology_years * MONTHS_COUNT
+    forecast_start_index = (2027 - 2015) * MONTHS_COUNT
 
     for model in CLIMATE_MODELS:
-        models_temp.append(
-            prepend_monthly_average(
-                aggregate_daily_to_monthly(
-                    np.array(daily_data[f"temperature_2m_mean_{model}"]),
-                    date_strings,
-                    np.mean,
-                )
-            )
+        temp_array = np.array(daily_data[f"temperature_2m_mean_{model}"])
+        precip_array = np.array(daily_data[f"precipitation_sum_{model}"])
+        evap_array = np.array(daily_data[f"et0_fao_evapotranspiration_sum_{model}"])
+
+        monthly_temp = aggregate_daily_to_monthly(
+            temp_array, date_strings, np.mean
         )
-        models_rain.append(
-            prepend_monthly_average(
-                aggregate_daily_to_monthly(
-                    np.array(daily_data[f"rain_sum_{model}"]), date_strings, np.sum
-                )
-            )
+        monthly_rain = aggregate_daily_to_monthly(
+            precip_array, date_strings, np.sum
         )
-        models_evap.append(
-            prepend_monthly_average(
-                aggregate_daily_to_monthly(
-                    np.array(daily_data[f"et0_fao_evapotranspiration_{model}"]),
-                    date_strings,
-                    np.sum,
-                )
-            )
+        monthly_evap = aggregate_daily_to_monthly(
+            evap_array, date_strings, np.sum
         )
 
-    return models_temp, models_rain, models_evap, CLIMATE_MODELS
+        monthly_values = np.stack((monthly_temp, monthly_rain, monthly_evap))
+        climatology = monthly_values[:, :climatology_months]
+        if not np.all(np.isfinite(climatology)):
+            continue
+
+        forecast = monthly_values[:, forecast_start_index:]
+        forecast = forecast.reshape(3, -1, MONTHS_COUNT)
+        complete_years = np.all(np.isfinite(forecast), axis=(0, 2))
+        incomplete_years = np.flatnonzero(~complete_years)
+        forecast_year_count = (
+            int(incomplete_years[0]) if incomplete_years.size else forecast.shape[1]
+        )
+        if forecast_year_count == 0:
+            continue
+
+        monthly_average = climatology.reshape(
+            3, climatology_years, MONTHS_COUNT
+        ).mean(axis=1)
+        model_results.append(
+            tuple(
+                np.concatenate(
+                    (monthly_average[i], forecast[i, :forecast_year_count].ravel())
+                )
+                for i in range(3)
+            )
+        )
+        utilised_climate_models.append(model)
+
+    if not utilised_climate_models:
+        return None
+
+    # Models can have different trailing availability. Keep their arrays aligned
+    # so model averaging and sampling always compare the same forecast years.
+    common_length = min(len(result[0]) for result in model_results)
+    models_temp = [result[0][:common_length] for result in model_results]
+    models_rain = [result[1][:common_length] for result in model_results]
+    models_evap = [result[2][:common_length] for result in model_results]
+    return models_temp, models_rain, models_evap, utilised_climate_models
 
 
 @return_none_on_exception(requests.RequestException, socket.gaierror)
