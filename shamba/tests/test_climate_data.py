@@ -80,9 +80,9 @@ def test_get_climate_data_returns_flat_arrays(monkeypatch):
             "et0_fao_evapotranspiration": [3.0] * n_days,
         }
     }
-    monkeypatch.setattr(climate_mod, "get_weather_forecast", lambda **kwargs: fake_response)
+    monkeypatch.setattr(climate_mod, "get_weather_history", lambda **kwargs: fake_response)
 
-    result = climate_mod.get_climate_data(latitude=0.0, longitude=0.0)
+    result = climate_mod.get_climate_historical_data(latitude=0.0, longitude=0.0)
 
     assert result is not None
     temp, rain, evap = result
@@ -106,9 +106,9 @@ def test_get_climate_data_year_major_ordering(monkeypatch):
             "et0_fao_evapotranspiration": [0.0] * n_days,
         }
     }
-    monkeypatch.setattr(climate_mod, "get_weather_forecast", lambda **kwargs: fake_response)
+    monkeypatch.setattr(climate_mod, "get_weather_history", lambda **kwargs: fake_response)
 
-    temp, _, _ = climate_mod.get_climate_data(latitude=0.0, longitude=0.0)
+    temp, _, _ = climate_mod.get_climate_historical_data(latitude=0.0, longitude=0.0)
 
     assert np.all(temp[:12] == pytest.approx(10.0))
     assert np.all(temp[12:] == pytest.approx(20.0))
@@ -118,9 +118,9 @@ def test_get_climate_data_returns_none_on_api_failure(monkeypatch):
     """get_climate_data returns None when the API call fails."""
     import model.common.data_sources.climate as climate_mod
 
-    monkeypatch.setattr(climate_mod, "get_weather_forecast", lambda **kwargs: None)
+    monkeypatch.setattr(climate_mod, "get_weather_history", lambda **kwargs: None)
 
-    result = climate_mod.get_climate_data(latitude=0.0, longitude=0.0)
+    result = climate_mod.get_climate_historical_data(latitude=0.0, longitude=0.0)
     assert result is None
 
 

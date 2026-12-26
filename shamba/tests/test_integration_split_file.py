@@ -142,10 +142,11 @@ def test_split_file_full_run_matches_single_row(tmp_path, monkeypatch):
     forward_model = ForwardSoilModule.get_soil_model(SoilModelType.ROTH_C)
     inverse_model = InverseSoilModule.get_soil_model(SoilModelType.ROTH_C)
 
-    climate = Climate.from_location(
+    climates = Climate.from_location(
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_climate_api=False,
     )
+    climate = next(iter(climates.values()))
     soil, _ = SoilParams.get_soil_params(
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_soil_api=False,

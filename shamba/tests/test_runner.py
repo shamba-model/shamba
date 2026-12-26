@@ -525,6 +525,7 @@ def test_write_mc_metadata_reports_roundoff_climate_std_as_zero(tmp_path):
         soil_params=FakeSoilParams(),
         distribution_dict=False,
         climate=climate,
+        climate_data_type="test",
         sample_emission_factors=False,
         stability_status="Stability checks not run.",
     )
