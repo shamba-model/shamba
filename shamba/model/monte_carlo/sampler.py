@@ -342,13 +342,14 @@ def sample_climate_params(
     rng: np.random.Generator,
 ) -> List[ClimateData]:
     """Draw N climate parameter dicts from the uncertainty stored in ClimateData.
-
-    ClimateData always holds 12-element monthly means and stds. Draws one value
+    Only used for long climate-cover.csv data. MC sampling for API data uses
+    sample_climate_forecast().
+    ClimateData reaching this always holds monthly means and stds. Draws one value
     per month from Normal(mean[m], std[m]). Rain and evaporation are clipped to
     >= 0. If all stds are 0, all samples equal the means.
 
     Args:
-        climate: ClimateData object. All fields are 12-element monthly arrays.
+        climate: ClimateData object. All fields are monthly arrays.
         n_samples: number of samples to draw.
         rng: numpy random Generator.
 
@@ -365,17 +366,40 @@ def sample_climate_params(
         if np.all(temp_std == 0.0):
             temp_draw = temp_mean.copy()
         else:
-            temp_draw = rng.normal(loc=temp_mean, scale=temp_std)
+            temp_draw = temp_mean.copy()
+            random_temp_quantile = rng.uniform(0,1)
+            mask = np.where(temp_std != 0)
+            temp_draw[mask] = scipy.stats.norm.ppf(random_temp_quantile,loc=temp_mean[mask], scale=temp_std[mask])
 
         if np.all(rain_std == 0.0):
             rain_draw = rain_mean.copy()
         else:
-            rain_draw = np.clip(rng.normal(loc=rain_mean, scale=rain_std), 0.0, None)
+            rain_draw = rain_mean.copy()
+            random_rain_quantile = rng.uniform(0,1)
+
+            mask = np.where(rain_std !=0)
+            rain_draw[mask] = scipy.stats.norm.ppf(
+                random_rain_quantile,
+                loc=rain_mean[mask],
+                scale=rain_std[mask],)
+            
+            rain_draw = np.clip(rain_draw, 0.0, None)
+            
 
         if np.all(evap_std == 0.0):
             evap_draw = evap_mean.copy()
         else:
-            evap_draw = np.clip(rng.normal(loc=evap_mean, scale=evap_std), 0.0, None)
+            evap_draw = evap_mean.copy()
+            random_evap_quantile = rng.uniform(0,1)
+
+            mask = np.where(evap_std !=0)
+            evap_draw[mask] = scipy.stats.norm.ppf(
+                random_evap_quantile,
+                loc=evap_mean[mask],
+                scale=evap_std[mask],)
+            
+            evap_draw = np.clip(evap_draw, 0.0, None)
+            
 
         deficit = rain_draw - evap_draw
         if np.all(deficit <= 0):
@@ -395,9 +419,51 @@ def sample_climate_params(
             "This may indicate unrealistic climate draws; consider reviewing the climate data and uncertainty.",
             UserWarning,
             stacklevel=2,
-        ) # TODO:NEXT check whether this warning runs for all climate data pathways, and flag it somewhere in output
-
+        )
     return results
+
+def sample_climate_forecast(
+        climate: Dict[str, ClimateData],
+        n_samples: int,
+        rng: np.random.Generator,
+    ) -> List[ClimateData]:
+    """Draw N climate parameter dicts from the available models' data.
+
+    Args:
+        climate: list of ClimateData objects
+        n_samples: number of samples to draw.
+        rng: numpy random Generator.
+
+    Returns:
+        list of n_samples ClimateData objects with perturbed climate parameters.
+    """
+    models = tuple(climate.values())
+    if not models:
+        raise ValueError("Cannot sample from an empty climate dictionary")
+
+    num_models = len(models)
+  
+    results = []
+    deficit_count = 0
+    for _ in range(n_samples):
+        # Draw one model
+        random_model_index = rng.integers(num_models)
+        draw = models[random_model_index]
+        # Add to list of samples
+        results.append(draw)
+        deficit = draw.rain - draw.evaporation
+        if np.all(deficit <= 0):
+            deficit_count += 1
+
+    if deficit_count > 0:
+        warnings.warn(
+            f"{deficit_count} of {n_samples} climate samples have rainfall <= evaporation for all months. "
+            "This may indicate unrealistic climate draws; consider reviewing the climate data and uncertainty.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return results
+
 
 def sample_soil_model_params(
     base: SoilModelParams,
