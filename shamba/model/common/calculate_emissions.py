@@ -644,6 +644,22 @@ def handle_intervention(
     )
     inverse_soil_model = create_inverse_soil_model(soil, past_climate, **soil_model_kwargs)
 
+    # Long climate data stores the present-day climatology in its first year,
+    # followed by the annual projection. The present-day block is used above
+    # for equilibrium only; the forward model starts with the first forecast
+    # year. A 12-month climate remains a repeating annual pattern.
+    if len(climate.temperature) > 12:
+        forward_climate = Climate.ClimateData(
+            temperature=climate.temperature[12:],
+            rain=climate.rain[12:],
+            evaporation=climate.evaporation[12:],
+            temperature_std=climate.temperature_std,
+            rain_std=climate.rain_std,
+            evaporation_std=climate.evaporation_std,
+        )
+    else:
+        forward_climate = climate
+
     # ----------
     # MODEL DATA
     # ----------
@@ -729,7 +745,7 @@ def handle_intervention(
     # ----------
     soil_carbon_data = get_soil_carbon_data(
         no_of_years=no_of_years,
-        fwd_climate=climate, # TODO: confirm that this is correct: fwd_climate includes past_climate
+        fwd_climate=forward_climate,
         past_climate = past_climate,
         soil=soil,
         inverse_soil_model=inverse_soil_model,

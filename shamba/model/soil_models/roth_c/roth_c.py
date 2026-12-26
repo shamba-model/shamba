@@ -51,7 +51,8 @@ def get_rmf(climate, cover, soil, no_of_years, roth_c_params: RothCParams = Roth
     """Calculate the rate modifying factor for each year based on climate and soil cover.
 
     Supports both single-pattern climate/cover (12 values, repeated for all years)
-    and multi-year climate/cover (12 * no_of_years values).
+    and multi-year climate/cover. If a multi-year climate is shorter than the
+    project, its final year is repeated for the remaining project years.
 
     Args:
         roth_c_params: rate-modifier constant values (defaults are RothC standard values)
@@ -63,19 +64,31 @@ def get_rmf(climate, cover, soil, no_of_years, roth_c_params: RothCParams = Roth
     d = soil.depth
     rmf = np.zeros(no_of_years)
 
-    multi_year_climate = len(climate.temperature) >= 12 * no_of_years
+    climate_lengths = {
+        len(climate.temperature), len(climate.rain), len(climate.evaporation)
+    }
+    if len(climate_lengths) != 1 or next(iter(climate_lengths)) < 12:
+        raise ValueError(
+            "Temperature, rain, and evaporation must have the same length "
+            "and contain at least 12 monthly values."
+        )
+
+    climate_months = next(iter(climate_lengths))
+    if climate_months % 12 != 0:
+        raise ValueError("Climate vectors must contain complete 12-month years.")
+
+    climate_years = climate_months // 12
     multi_year_cover = len(cover) >= 12 * no_of_years
 
     for y in range(no_of_years):
-        # Slice the appropriate 12-month window, or use the single pattern.
-        if multi_year_climate:
-            temp = climate.temperature[y*12:(y+1)*12]
-            rain = climate.rain[y*12:(y+1)*12]
-            evap = climate.evaporation[y*12:(y+1)*12]
-        else:
-            temp = climate.temperature
-            rain = climate.rain
-            evap = climate.evaporation
+        # A one-year pattern is repeated. For a shorter multi-year forecast,
+        # hold the final forecast year's monthly climate constant.
+        climate_year = min(y, climate_years - 1)
+        start = climate_year * 12
+        end = start + 12
+        temp = climate.temperature[start:end]
+        rain = climate.rain[start:end]
+        evap = climate.evaporation[start:end]
 
         cover_year = cover[y*12:(y+1)*12] if multi_year_cover else cover
 
