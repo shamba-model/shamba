@@ -345,7 +345,7 @@ ________________________________________________________________________________
         arguments["input-file-name"] = input_file_name
 
     monte_carlo = _ask(questionary.confirm("Do you want to run a Monte Carlo analysis?", default=False))
-
+    arguments["model-climate-uncertainty"] = None
     if monte_carlo:
         n_samples = _ask(questionary.text("Enter the number of Monte Carlo samples to run:", validate=validate_integer, default="1000")) 
         arguments["n-samples"] = int(n_samples)

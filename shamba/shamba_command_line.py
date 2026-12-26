@@ -278,7 +278,7 @@ def get_repo_state() -> str:
 
 
 def write_run_metadata(
-    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool, deficit_warning: str | None = None
+    output_path: str, soil_model_type: SoilModelType, repo_state: str, monte_carlo: bool, climate_data_type: str, deficit_warning: str | None = None
 ) -> None:
     """Write a small plain-text record of which soil model and code version a run used.
 
@@ -291,6 +291,7 @@ def write_run_metadata(
         "=" * 40,
         f"Run timestamp : {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
         f"Soil model    : {soil_model_type.value}",
+        f"Climate data  : {climate_data_type}",
         f"Repo commit   : {repo_state}",
         f"Monte Carlo   : {'yes — see mc_run_metadata.txt' if monte_carlo else 'no'}",
         f"Warnings      : {deficit_warning if deficit_warning else 'none'}",
@@ -528,7 +529,29 @@ def main(n, arguments):
                 vector_input_data["evap"],)
     
     use_climate_api = arguments["use-climate-api"]
-    climate = Climate.from_location(get_location(vector_input_data), use_climate_api=use_climate_api, climate_vectors=climate_vectors)
+    use_climate_forecast = arguments["use-climate-forecasts"]
+    model_climate_uncertainty = arguments["model-climate-uncertainty"]
+
+    # from_location() returns:
+    # - a dict with one entry if the climate.csv, climate_cover.csv or historical weather API are used
+    # - a dict with multiple entries if the forecast weather API is used.
+    climate_dict = Climate.from_location(get_location(vector_input_data), use_climate_api=use_climate_api, climate_vectors=climate_vectors, use_climate_forecast=use_climate_forecast)
+    
+    if len(climate_dict) == 1: # If only one set of climate data is returned, use it.
+        climate_data_type = mc_climate_data_type = next(iter(climate_dict))
+        climate = mc_climate = climate_dict[climate_data_type]
+        model_climate_uncertainty = False # Even if user wanted to, the API call has not succeeded.
+    else: # multiple sets of climate data from API forecast models, use_climate_forecast must be true
+        climate_models_mean = Climate.average_climate_models(climate_dict)
+        climate_forecast_models = climate_dict
+        climate = climate_models_mean
+        if model_climate_uncertainty is not True:
+            climate_data_type = mc_climate_data_type = "forecast model average"
+            mc_climate = climate
+        else: # == monte_carlo w climate uncertainty, single run uses average
+            climate_data_type = "forecast model average"
+            mc_climate_data_type = "forecast models sampled"
+            mc_climate = climate_forecast_models
 
     deficit = climate.rain - climate.evaporation
     deficit_warning = None
@@ -569,6 +592,7 @@ def main(n, arguments):
         soil_model_type,
         repo_state,
         monte_carlo=bool(arguments["n-samples"]),
+        climate_data_type=climate_data_type,
         deficit_warning=deficit_warning,
     )
 
@@ -620,13 +644,14 @@ def main(n, arguments):
         mc_results = run_monte_carlo(
             base_input_dict=vector_input_data,
             soil_params=soil_params,
-            climate=climate,
+            climate=mc_climate,
             n_samples=n_samples+stability_samples,
             create_forward_soil_model=ForwardSoilModel.create,
             create_inverse_soil_model=InverseSoilModel.create,
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
             sample_emission_factors=arguments["sample-emission-factors"],
+            model_climate_uncertainty=model_climate_uncertainty,
             distribution_dict=distribution_dict,
             allometry=allometric_keys,
             gwp=gwp,
@@ -671,7 +696,8 @@ def main(n, arguments):
             repo_state=repo_state,
             soil_params=soil_params,
             distribution_dict=True if arguments["distribution-file-name"] else False,
-            climate=climate,
+            climate=mc_climate,
+            climate_data_type=mc_climate_data_type,
             sample_emission_factors=arguments["sample-emission-factors"],
             stability_status=stability_status if stability_samples > 0 else "Stability checks not run."
         )
