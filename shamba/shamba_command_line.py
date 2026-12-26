@@ -783,7 +783,6 @@ def main(n, arguments):
     # ----------
     if arguments["print-to-stdout"]:
         # Print some stuff?
-        Climate.print_to_stdout(intervention_emissions.climate)
         SoilParams.print_to_stdout(intervention_emissions.soil)
 
         print_tree_growths(intervention_emissions.tree_growths)

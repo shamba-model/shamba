@@ -176,7 +176,7 @@ def from_location(location, use_climate_api: bool, climate_vectors=None, use_cli
         print("Climate API unavailable — falling back to local climate data.")
 
     if climate_vectors is not None:
-        return {"user data, split file": from_vectors(*climate_vectors)}
+        return {"user data, split file": ClimateData(*climate_vectors)}
 
     try:
         return {"user data, single file": from_csv()}
@@ -274,16 +274,7 @@ def average_climate_models(
         ),
         evaporation=np.mean(
             [c.evaporation for c in climates.values()], axis=0
-        ),
-        temperature_std=np.std(
-            [c.temperature for c in climates.values()], axis=0
-        ),
-        rain_std=np.std(
-            [c.rain for c in climates.values()], axis=0
-        ),
-        evaporation_std=np.std(
-            [c.evaporation for c in climates.values()], axis=0
-        ),
+        )
     )
 
 
