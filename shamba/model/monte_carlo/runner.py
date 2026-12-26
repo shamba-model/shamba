@@ -127,6 +127,7 @@ def run_monte_carlo(
     crop_species_data: Dict[int, Dict],
     pool_species_data: Dict[int, Dict],
     sample_emission_factors: bool = False,
+    model_climate_uncertainty: bool = False,
     distribution_dict: Optional[Dict] = None,
     model_params: Optional[EmissionFactors] = EmissionFactors(),
     emission_distribution_dict: Dict[str, DistributionSpec] = MODEL_PARAMETER_DISTRIBUTIONS,
@@ -159,12 +160,18 @@ def run_monte_carlo(
         n_samples=n_samples,
         rng=rng,
     )
-
-    climate_samples = sampler.sample_climate_params(
-        climate=climate,
-        n_samples=n_samples,
-        rng=rng,
-    )
+    if not model_climate_uncertainty:
+        climate_samples = sampler.sample_climate_params(
+            climate=climate,
+            n_samples=n_samples,
+            rng=rng,
+        )
+    else:
+        climate_samples = sampler.sample_climate_forecast(
+            climate=climate,
+            n_samples=n_samples,
+            rng=rng
+        )
 
     tree_species_samples = sampler.sample_species_params(
         base_params=tree_species_data,
@@ -543,6 +550,7 @@ def write_mc_metadata(
     soil_params: SoilParams.SoilParamsData,
     distribution_dict: bool,
     climate,
+    climate_data_type,
     sample_emission_factors: bool,
     stability_status: str,
 ) -> None:
@@ -571,19 +579,24 @@ def write_mc_metadata(
                  + (" (no uncertainty — fixed value)" if cy0_sigma == 0.0 else ""))
     lines.append(f"  Soil clay : mean={soil_params.clay:.4g}%, sigma={clay_sigma:.4g}"
                  + (" (no uncertainty — fixed value)" if clay_sigma == 0.0 else ""))
-
-    temp_std_mean = _mean_monthly_climate_std(
-        climate.temperature_std, climate.temperature
-    )
-    rain_std_mean = _mean_monthly_climate_std(climate.rain_std, climate.rain)
-    evap_std_mean = _mean_monthly_climate_std(
-        climate.evaporation_std, climate.evaporation
-    )
-    lines.append(f"  Climate Temp : mean monthly std={temp_std_mean:.4g}"
-                 + (" (no uncertainty — fixed value)" if temp_std_mean == 0.0 else ""))
-    lines.append(f"  Climate Rain : mean monthly std={rain_std_mean:.4g}"
+    lines.append(f"  Climate approach : {climate_data_type}")
+    if isinstance(climate, dict):
+        lines.append(f"  Climate data sampled from a set of climate models : "
+                     +f"{list(climate.keys())}")
+    else:
+        temp_std_mean = _mean_monthly_climate_std(
+            climate.temperature_std, climate.temperature
+        )
+        rain_std_mean = _mean_monthly_climate_std(climate.rain_std, climate.rain)
+        evap_std_mean = _mean_monthly_climate_std(
+            climate.evaporation_std, climate.evaporation
+        )
+        
+        lines.append(f"  Climate Temp : mean monthly std={temp_std_mean:.4g}"
+                    + (" (no uncertainty — fixed value)" if temp_std_mean == 0.0 else ""))
+        lines.append(f"  Climate Rain : mean monthly std={rain_std_mean:.4g}"
                  + (" (no uncertainty — fixed value)" if rain_std_mean == 0.0 else ""))
-    lines.append(f"  Climate evap : mean monthly std={evap_std_mean:.4g}"
+        lines.append(f"  Climate evap : mean monthly std={evap_std_mean:.4g}"
                  + (" (no uncertainty — fixed value)" if evap_std_mean == 0.0 else ""))
 
     lines.append("")

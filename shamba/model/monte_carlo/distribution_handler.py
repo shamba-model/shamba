@@ -12,6 +12,7 @@ from model.tree_model import BIOMASS_POOL_DIST_KEY_PATTERN
 from model.soil_models.soil_model_params import ROTH_C_DIST_KEYS
 from model.common.data_handler import get_header_type
 
+CLIMATE_PARAMETERS = frozenset({"temp", "rain", "evap", "pet"})
 
 SUPPORTED_DISTRIBUTIONS = frozenset({
     "normal",
@@ -229,9 +230,16 @@ def load_distributions(
         row_errors: List[str] = []
         parameter_is_known = True
 
-        # --- Validate parameter name is known to SHAMBA ---
-        if parameter in base_input_dict:
-            pass  # parameter is known
+        # --- Validate parameter name is known to SHAMBA and accepted through distributions.csv ---
+        if parameter in CLIMATE_PARAMETERS:
+            row_errors.append(
+                f"{row_label}: climate parameters cannot be specified in distributions.csv. "
+                "Provide climate uncertainty through the climate-focused input file instead," \
+                "or use the climate forecasts API option."
+            )
+            parameter_is_known = False
+        elif parameter in base_input_dict:
+            pass # parameter is known
         elif not _is_non_management_parameter(parameter):
             row_errors.append(
                 f"{row_label}: '{parameter}' is not a recognised input parameter."
@@ -350,15 +358,6 @@ def load_distributions(
                         f"without any spread values. Spread values will be ignored.",
                         UserWarning,
                         stacklevel=2,
-                )
-
-            if parameter == "temp" and min_abs is None:
-                warnings.warn(
-                    f"{row_label}: 'temp' uses a relative spread, but temperature can "
-                    f"be near 0°C where relative spread is physically odd. "
-                    f"Consider adding a min_abs floor (e.g. 1.0°C).",
-                    UserWarning,
-                    stacklevel=2,
                 )
 
         all_errors.extend(row_errors)

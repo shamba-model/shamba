@@ -13,7 +13,7 @@ import numpy as np
 from marshmallow import Schema, fields, post_load, ValidationError
 
 from model.common import csv_handler
-from model.common.data_sources.climate import get_climate_data
+from model.common.data_sources.climate import get_climate_historical_data, get_climate_forecast_data
 
 
 def validate_monthly_list_length(lst):
@@ -89,8 +89,9 @@ class ClimateDataSchema(Schema):
         return ClimateData(**data)
 
 
-def from_vectors(temperature, rain, evaporation) -> ClimateData:
-    """Construct ClimateData from split-file monthly vectors.
+def from_vectors(temperature, rain, evaporation) -> ClimateData: # TODO: check this is still intended for 1-yr average approaches
+    """Construct ClimateData from long vectors. Vectors from API or 
+    split-file input can both use this function.
 
     Accepts a 12 * n_years array per variable. Reshapes to (n_years, 12)
     and computes monthly means and inter-annual stds (ddof=1), mirroring
@@ -130,12 +131,12 @@ def from_vectors(temperature, rain, evaporation) -> ClimateData:
     )
 
 
-def from_location(location, use_climate_api: bool, climate_vectors=None) -> ClimateData:
+def from_location(location, use_climate_api: bool, climate_vectors=None, use_climate_forecast: bool=True) -> dict[ClimateData]: # TODO: fix this bool
     """Construct Climate object for a given location.
 
     Priority order:
       1. Climate API (if use_climate_api=True and call succeeds)
-      2. climate_vectors from split input file (temp/rain/evap columns)
+      2. climate_vectors from split input climate-cover file (temp/rain/evap columns)
       3. Local climate.csv file
 
     Args:
@@ -150,20 +151,35 @@ def from_location(location, use_climate_api: bool, climate_vectors=None) -> Clim
     longitude = location[1]
 
     if use_climate_api:
-        climate_result = get_climate_data(latitude=latitude, longitude=longitude)
+        if use_climate_forecast:
+            forecast_climate_result = get_climate_forecast_data(latitude=latitude, longitude=longitude)
 
-        if climate_result is not None:
-            temp, rain, evap = climate_result
-            evap = evap / 0.75  # PET → evaporation
-            return from_vectors(temp, rain, evap)
+            if forecast_climate_result is not None:
+                models_temp, models_rain, models_evap, climate_models = forecast_climate_result
+                for i in range(len(models_evap)):
+                    models_evap[i] = models_evap[i] / 0.75
+                return {
+                    model: ClimateData(
+                    temperature= models_temp[i], 
+                    rain = models_rain[i],
+                    evaporation= models_evap[i])
+                    for i, model in enumerate(climate_models)}
+
+        else:
+            historical_climate_result = get_climate_historical_data(latitude=latitude, longitude=longitude)
+
+            if historical_climate_result is not None:
+                temp, rain, evap = historical_climate_result
+                evap = evap / 0.75  # PET → evaporation
+                return {"historical API data": from_vectors(temp, rain, evap)}
 
         print("Climate API unavailable — falling back to local climate data.")
 
     if climate_vectors is not None:
-        return from_vectors(*climate_vectors)
+        return {"user data, split file": ClimateData(*climate_vectors)}
 
     try:
-        return from_csv()
+        return {"user data, single file": from_csv()}
     except ValueError:
         raise ValueError("Climate data not found in API, split input file, or local climate.csv.")
 
@@ -242,6 +258,24 @@ def from_csv(filename="climate.csv") -> ClimateData:
         raise ValueError(f"Error in climate data: {str(e)}")
     except IndexError:
         raise ValueError("Climate data file is not in the correct format.")
+
+def average_climate_models(
+    climates: dict[str, ClimateData],
+) -> ClimateData:
+    if not climates:
+        raise ValueError("Cannot average an empty climate dictionary")
+
+    return ClimateData(
+        temperature=np.mean(
+            [c.temperature for c in climates.values()], axis=0
+        ),
+        rain=np.mean(
+            [c.rain for c in climates.values()], axis=0
+        ),
+        evaporation=np.mean(
+            [c.evaporation for c in climates.values()], axis=0
+        )
+    )
 
 
 def plot(climate):
