@@ -11,7 +11,11 @@ import numpy as np
 import pytest
 import calendar
 
-from model.common.data_sources.climate import aggregate_daily_to_monthly, get_climate_data
+from model.common.data_sources.climate import (
+    aggregate_daily_to_monthly,
+    get_climate_historical_data,
+    get_weather_future,
+)
 from model.climate import ClimateData, from_csv, from_vectors
 
 
@@ -60,6 +64,18 @@ def test_aggregate_daily_to_monthly_sum_aggregation():
     result = aggregate_daily_to_monthly(values, date_strings, np.sum)
     jan_sum = 2.0 * 31  # January has 31 days
     assert result[0] == pytest.approx(jan_sum)
+
+
+def test_aggregate_daily_to_monthly_ignores_none_values():
+    """API nulls are ignored without removing their year from the result."""
+    date_strings = ["2000-01-01", "2000-01-02", "2000-02-01"]
+    values = np.array([2.0, None, None], dtype=object)
+
+    result = aggregate_daily_to_monthly(values, date_strings, np.mean)
+
+    assert len(result) == 12
+    assert result[0] == pytest.approx(2.0)
+    assert np.isnan(result[1])
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +138,151 @@ def test_get_climate_data_returns_none_on_api_failure(monkeypatch):
 
     result = climate_mod.get_climate_historical_data(latitude=0.0, longitude=0.0)
     assert result is None
+
+
+def test_get_climate_forecast_data_prefixes_monthly_average(monkeypatch):
+    """Forecast arrays start with a climatology, then contain 2027--2050."""
+    import model.common.data_sources.climate as climate_mod
+
+    date_strings = [
+        f"{year}-{month:02d}-01"
+        for year in range(2015, 2051)
+        for month in range(1, 13)
+    ]
+    values = [
+        float(year * 100 + month)
+        for year in range(2015, 2051)
+        for month in range(1, 13)
+    ]
+    daily = {"time": date_strings}
+    for model in climate_mod.CLIMATE_MODELS:
+        daily[f"temperature_2m_mean_{model}"] = values
+        daily[f"precipitation_sum_{model}"] = values
+        daily[f"et0_fao_evapotranspiration_sum_{model}"] = values
+
+    monkeypatch.setattr(
+        climate_mod, "get_weather_future", lambda **kwargs: {"daily": daily}
+    )
+
+    result = climate_mod.get_climate_forecast_data(latitude=0.0, longitude=0.0)
+
+    assert result is not None
+    models_temp, models_rain, models_evap, _ = result
+    expected_average = np.array([
+        np.mean([year * 100 + month for year in range(2015, 2039)])
+        for month in range(1, 13)
+    ])
+    for values_by_model in (models_temp, models_rain, models_evap):
+        for model_values in values_by_model:
+            assert len(model_values) == 12 * (1 + 24)
+            np.testing.assert_allclose(model_values[:12], expected_average)
+            assert model_values[12] == pytest.approx(202701.0)
+            assert model_values[-1] == pytest.approx(205012.0)
+
+
+def test_get_climate_forecast_data_omits_incomplete_trailing_year(monkeypatch):
+    """A year with a missing monthly variable must not reach ClimateData."""
+    import model.common.data_sources.climate as climate_mod
+
+    date_strings = [
+        f"{year}-{month:02d}-01"
+        for year in range(2015, 2051)
+        for month in range(1, 13)
+    ]
+    values = np.array([
+        float(year * 100 + month)
+        for year in range(2015, 2051)
+        for month in range(1, 13)
+    ], dtype=object)
+    evap_values = values.copy()
+    evap_values[-12:] = None
+
+    daily = {"time": date_strings}
+    for model in climate_mod.CLIMATE_MODELS:
+        daily[f"temperature_2m_mean_{model}"] = values
+        daily[f"precipitation_sum_{model}"] = values
+        daily[f"et0_fao_evapotranspiration_sum_{model}"] = evap_values
+
+    monkeypatch.setattr(
+        climate_mod, "get_weather_future", lambda **kwargs: {"daily": daily}
+    )
+
+    result = climate_mod.get_climate_forecast_data(latitude=0.0, longitude=0.0)
+
+    assert result is not None
+    models_temp, models_rain, models_evap, _ = result
+    for values_by_model in (models_temp, models_rain, models_evap):
+        for model_values in values_by_model:
+            assert len(model_values) == 12 * (1 + 23)
+            assert np.all(np.isfinite(model_values))
+            assert model_values[-1] == pytest.approx(204912.0)
+
+
+def test_get_weather_future_requests_all_models_together(monkeypatch):
+    """All climate models are requested together in one API call."""
+    import model.common.data_sources.climate as climate_mod
+
+    requested_models = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"daily": {"time": []}}
+
+    def fake_get(url, params, timeout):
+        requested_models.append(params["models"])
+        return FakeResponse()
+
+    monkeypatch.setattr(climate_mod.requests, "get", fake_get)
+
+    responses = get_weather_future(
+        latitude=0.0,
+        longitude=0.0,
+        daily_params=["temperature_2m_mean"],
+        start_date="2030-01-01",
+        end_date="2030-12-31",
+    )
+
+    assert responses is not None
+    assert requested_models == [",".join(climate_mod.CLIMATE_MODELS)]
+    assert responses == {"daily": {"time": []}}
+
+
+def test_get_weather_future_retries_connection_errors(monkeypatch):
+    """A transient disconnect is retried before giving up on the API call."""
+    import model.common.data_sources.climate as climate_mod
+
+    attempts = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"daily": {"time": []}}
+
+    def fake_get(url, params, timeout):
+        attempts.append((url, timeout))
+        if len(attempts) < 3:
+            raise climate_mod.requests.ConnectionError("remote disconnected")
+        return FakeResponse()
+
+    monkeypatch.setattr(climate_mod.requests, "get", fake_get)
+    monkeypatch.setattr(climate_mod.time, "sleep", lambda _seconds: None)
+
+    response = get_weather_future(
+        latitude=0.0,
+        longitude=0.0,
+        daily_params=["temperature_2m_mean"],
+        start_date="2030-01-01",
+        end_date="2030-12-31",
+    )
+
+    assert response == {"daily": {"time": []}}
+    assert len(attempts) == 3
+    assert all(timeout == climate_mod.REQUEST_TIMEOUT for _, timeout in attempts)
 
 
 # ---------------------------------------------------------------------------

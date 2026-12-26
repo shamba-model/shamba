@@ -122,6 +122,39 @@ class TestGetRmf:
         rmf_covered = roth_c.get_rmf(drought, np.ones(12), soil, no_of_years=1)
         assert rmf_covered[0] < rmf_bare[0]
 
+    def test_shorter_multi_year_climate_repeats_final_year(self):
+        soil = _make_soil()
+        climate = ClimateData(
+            temperature=np.repeat([10.0, 20.0], 12),
+            rain=np.full(24, 100.0),
+            evaporation=np.full(24, 40.0),
+        )
+
+        result = roth_c.get_rmf(
+            climate=climate, cover=np.zeros(12), soil=soil, no_of_years=3
+        )
+
+        expected_10c = 47.91 / (1.0 + np.exp(106.06 / (10.0 + 18.27)))
+        expected_20c = 47.91 / (1.0 + np.exp(106.06 / (20.0 + 18.27)))
+        np.testing.assert_allclose(
+            result, [expected_10c, expected_20c, expected_20c]
+        )
+
+    def test_climate_vectors_must_have_matching_lengths(self):
+        climate = ClimateData(
+            temperature=np.full(24, 20.0),
+            rain=np.full(12, 100.0),
+            evaporation=np.full(24, 40.0),
+        )
+
+        with pytest.raises(ValueError, match="must have the same length"):
+            roth_c.get_rmf(
+                climate=climate,
+                cover=np.zeros(12),
+                soil=_make_soil(),
+                no_of_years=2,
+            )
+
 
 # ---------------------------------------------------------------------------
 # inverse_roth_c tests
