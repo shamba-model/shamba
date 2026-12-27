@@ -5,6 +5,7 @@
 import math
 import calendar
 import os
+from enum import Enum
 from model import configuration
 
 import matplotlib.pyplot as plt
@@ -14,6 +15,14 @@ from marshmallow import Schema, fields, post_load, ValidationError
 
 from model.common import csv_handler
 from model.common.data_sources.climate import get_climate_historical_data, get_climate_forecast_data
+
+
+class ClimateSamplingMode(str, Enum):
+    """How climate data should vary between Monte Carlo samples."""
+
+    FIXED = "fixed"
+    PARAMETRIC = "parametric"
+    FORECAST_MODEL = "forecast_model"
 
 
 def validate_monthly_list_length(lst):

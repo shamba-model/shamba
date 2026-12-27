@@ -544,7 +544,11 @@ def main(n, arguments):
     if len(climate_dict) == 1: # If only one set of climate data is returned, use it.
         climate_data_type = mc_climate_data_type = next(iter(climate_dict))
         climate = mc_climate = climate_dict[climate_data_type]
-        model_climate_uncertainty = False # Even if user wanted to, the API call has not succeeded.
+        climate_sampling_mode = (
+            Climate.ClimateSamplingMode.PARAMETRIC
+            if climate_data_type == "user data, split file"
+            else Climate.ClimateSamplingMode.FIXED
+        )
     else: # multiple sets of climate data from API forecast models, use_climate_forecast must be true
         climate_models_mean = Climate.average_climate_models(climate_dict)
         climate_forecast_models = climate_dict
@@ -552,10 +556,12 @@ def main(n, arguments):
         if model_climate_uncertainty is not True:
             climate_data_type = mc_climate_data_type = "forecast model average"
             mc_climate = climate
+            climate_sampling_mode = Climate.ClimateSamplingMode.FIXED
         else: # == monte_carlo w climate uncertainty, single run uses average
             climate_data_type = "forecast model average"
             mc_climate_data_type = "forecast models sampled"
             mc_climate = climate_forecast_models
+            climate_sampling_mode = Climate.ClimateSamplingMode.FORECAST_MODEL
 
     deficit = climate.rain - climate.evaporation
     deficit_warning = None
@@ -655,7 +661,7 @@ def main(n, arguments):
             n_proj_cohorts=N_PROJ_COHORTS,
             n_base_cohorts=N_BASE_COHORTS,
             sample_emission_factors=arguments["sample-emission-factors"],
-            model_climate_uncertainty=model_climate_uncertainty,
+            climate_sampling_mode=climate_sampling_mode,
             distribution_dict=distribution_dict,
             allometry=allometric_keys,
             gwp=gwp,
@@ -702,6 +708,7 @@ def main(n, arguments):
             distribution_dict=True if arguments["distribution-file-name"] else False,
             climate=mc_climate,
             climate_data_type=mc_climate_data_type,
+            climate_sampling_mode=climate_sampling_mode,
             sample_emission_factors=arguments["sample-emission-factors"],
             stability_status=stability_status if stability_samples > 0 else "Stability checks not run."
         )

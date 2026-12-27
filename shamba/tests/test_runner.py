@@ -22,6 +22,7 @@ from model.monte_carlo.runner import (
 )
 from model.monte_carlo.distribution_handler import DistributionSpec
 from model.soil_models.soil_model_types import SoilModelType
+from model.climate import ClimateSamplingMode
 
 
 class _InProcessExecutor:
@@ -175,6 +176,69 @@ def test_run_monte_carlo_deterministic_no_distributions():
             )
 
 
+def test_run_monte_carlo_fixed_climate_ignores_nonzero_std():
+    """Fixed mode retains climate SD metadata without sampling from it."""
+    climate = FakeClimateDataWithUncertainty()
+    captured_climate = []
+
+    def capture(**kwargs):
+        captured_climate.append(kwargs["climate"])
+        return FIXED_RESULT
+
+    with patch("model.monte_carlo.runner.handle_intervention", side_effect=capture), \
+         patch("model.monte_carlo.runner.concurrent.futures.ProcessPoolExecutor", _InProcessExecutor):
+        run_monte_carlo(
+            base_input_dict=BASE_INPUT,
+            soil_params=FakeSoilParams(),
+            climate=climate,
+            n_samples=3,
+            create_forward_soil_model=fake_forward,
+            create_inverse_soil_model=fake_inverse,
+            n_proj_cohorts=1,
+            n_base_cohorts=1,
+            tree_species_data={},
+            crop_species_data={},
+            pool_species_data={},
+            climate_sampling_mode=ClimateSamplingMode.FIXED,
+            seed=7,
+        )
+
+    assert captured_climate == [climate, climate, climate]
+
+
+def test_run_monte_carlo_forecast_mode_samples_complete_models():
+    """Forecast mode selects complete model objects rather than parameter draws."""
+    model_a = FakeClimateData()
+    model_b = FakeClimateData()
+    model_b.temperature.fill(30.0)
+    models = {"a": model_a, "b": model_b}
+    captured_climate = []
+
+    def capture(**kwargs):
+        captured_climate.append(kwargs["climate"])
+        return FIXED_RESULT
+
+    with patch("model.monte_carlo.runner.handle_intervention", side_effect=capture), \
+         patch("model.monte_carlo.runner.concurrent.futures.ProcessPoolExecutor", _InProcessExecutor):
+        run_monte_carlo(
+            base_input_dict=BASE_INPUT,
+            soil_params=FakeSoilParams(),
+            climate=models,
+            n_samples=5,
+            create_forward_soil_model=fake_forward,
+            create_inverse_soil_model=fake_inverse,
+            n_proj_cohorts=1,
+            n_base_cohorts=1,
+            tree_species_data={},
+            crop_species_data={},
+            pool_species_data={},
+            climate_sampling_mode=ClimateSamplingMode.FORECAST_MODEL,
+            seed=7,
+        )
+
+    assert all(climate in models.values() for climate in captured_climate)
+
+
 def test_run_monte_carlo_checkpointing_does_not_reuse_climate_across_batches():
     """Regression test: each checkpoint batch must draw its own slice of
     climate_samples."""
@@ -200,6 +264,7 @@ def test_run_monte_carlo_checkpointing_does_not_reuse_climate_across_batches():
             pool_species_data={},
             seed=7,
             checkpoint_every=2,
+            climate_sampling_mode=ClimateSamplingMode.PARAMETRIC,
         )
 
     assert len(captured_climate) == 4
@@ -526,6 +591,7 @@ def test_write_mc_metadata_reports_roundoff_climate_std_as_zero(tmp_path):
         distribution_dict=False,
         climate=climate,
         climate_data_type="test",
+        climate_sampling_mode=ClimateSamplingMode.FIXED,
         sample_emission_factors=False,
         stability_status="Stability checks not run.",
     )
