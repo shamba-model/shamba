@@ -1,6 +1,7 @@
 """Integration tests for the split-file CSV input path.
 
-Two tests:
+Tests include:
+  - Climate SD columns: verify optional split-file uncertainty reaches MC sampling.
   - Data pipeline: verify that reading the three split-file CSVs produces an
     equivalent dict to expand_single_row_data_input on the same scenario.
   - Full model run: verify that handle_intervention returns identical emissions
@@ -21,6 +22,7 @@ from model.common.calculate_emissions import handle_intervention
 from model.common.data_handler import (
     expand_single_row_data_input,
     read_and_validate_timeseries_by_header,
+    resolve_evap_pet,
 )
 import model.soil_models.forward_soil_model as ForwardSoilModule
 import model.soil_models.inverse_soil_model as InverseSoilModule
@@ -30,6 +32,7 @@ import model.soil_params as SoilParams
 import model.tree_params as TreeParams
 import model.tree_model as TreeModel
 import model.crop_params as CropParams
+from model.monte_carlo.sampler import sample_climate_params
 
 
 FIXTURES_DIR = os.path.join(configuration.TESTS_DIR, "fixtures")
@@ -100,6 +103,56 @@ def _read_split_files(tmp_path, n_years):
 # Tests
 # ---------------------------------------------------------------------------
 
+def test_split_file_climate_std_columns_reach_mc_sampler(tmp_path):
+    """Optional split-file SD columns survive validation and perturb MC climate."""
+    climate_cover = {
+        "temp": np.arange(12, dtype=float),
+        "rain": np.full(12, 80.0),
+        "pet": np.full(12, 45.0),
+        "temp_std": np.full(12, 1.5),
+        "rain_std": np.full(12, 6.0),
+        "evap_std": np.full(12, 3.0),
+        "base_cover": np.zeros(12),
+        "proj_cover": np.ones(12),
+    }
+    path = tmp_path / "WL_climate_cover_data.csv"
+    _write_vector_csv(path, climate_cover)
+
+    data = read_and_validate_timeseries_by_header(
+        str(path),
+        permitted_vector_lengths=[1, 12, 24],
+        target_vector_length=24,
+    )
+    data = resolve_evap_pet(data)
+    climate_vectors = (
+        data["temp"],
+        data["rain"],
+        data["evap"],
+        data.get("temp_std"),
+        data.get("rain_std"),
+        data.get("evap_std"),
+    )
+
+    climate = Climate.from_location(
+        location=(0.0, 0.0),
+        use_climate_api=False,
+        climate_vectors=climate_vectors,
+    )["user data, split file"]
+
+    np.testing.assert_array_equal(climate.temperature_std, np.full(24, 1.5))
+    np.testing.assert_array_equal(climate.rain_std, np.full(24, 6.0))
+    np.testing.assert_array_equal(climate.evaporation_std, np.full(24, 4.0))
+
+    samples = sample_climate_params(
+        climate=climate,
+        n_samples=2,
+        rng=np.random.default_rng(0),
+    )
+    assert not np.array_equal(samples[0].temperature, climate.temperature)
+    assert not np.array_equal(samples[0].rain, climate.rain)
+    assert not np.array_equal(samples[0].evaporation, climate.evaporation)
+
+
 def test_split_file_data_pipeline_matches_single_row(tmp_path):
     """Reading split-file CSVs must produce the same keys and values as
     expand_single_row_data_input for the same scenario."""
@@ -142,10 +195,11 @@ def test_split_file_full_run_matches_single_row(tmp_path, monkeypatch):
     forward_model = ForwardSoilModule.get_soil_model(SoilModelType.ROTH_C)
     inverse_model = InverseSoilModule.get_soil_model(SoilModelType.ROTH_C)
 
-    climate = Climate.from_location(
+    climates = Climate.from_location(
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_climate_api=False,
     )
+    climate = next(iter(climates.values()))
     soil, _ = SoilParams.get_soil_params(
         location=(scalar["lat"].item(), scalar["lon"].item()),
         use_soil_api=False,

@@ -11,7 +11,7 @@ import numpy as np
 from model.emit import EmissionFactors
 from model.monte_carlo.model_parameter_distributions import MODEL_PARAMETER_DISTRIBUTIONS
 from model.monte_carlo.distribution_handler import DistributionSpec
-from model.climate import ClimateData
+from model.climate import ClimateData, ClimateSamplingMode
 from model.tree_params import TREE_SPECIES_PARAM_FIELDS, TREE_SPECIES_DIST_KEY_PATTERN
 from model.crop_params import CROP_SPECIES_PARAM_FIELDS, CROP_SPECIES_DIST_KEY_PATTERN
 from model.tree_model import _BIOMASS_POOLS, BIOMASS_POOL_PARAM_FIELDS, BIOMASS_POOL_DIST_KEY_PATTERN
@@ -127,6 +127,7 @@ def run_monte_carlo(
     crop_species_data: Dict[int, Dict],
     pool_species_data: Dict[int, Dict],
     sample_emission_factors: bool = False,
+    climate_sampling_mode: ClimateSamplingMode = ClimateSamplingMode.FIXED,
     distribution_dict: Optional[Dict] = None,
     model_params: Optional[EmissionFactors] = EmissionFactors(),
     emission_distribution_dict: Dict[str, DistributionSpec] = MODEL_PARAMETER_DISTRIBUTIONS,
@@ -159,12 +160,22 @@ def run_monte_carlo(
         n_samples=n_samples,
         rng=rng,
     )
-
-    climate_samples = sampler.sample_climate_params(
-        climate=climate,
-        n_samples=n_samples,
-        rng=rng,
-    )
+    if climate_sampling_mode == ClimateSamplingMode.FIXED:
+        climate_samples = [climate] * n_samples
+    elif climate_sampling_mode == ClimateSamplingMode.PARAMETRIC:
+        climate_samples = sampler.sample_climate_params(
+            climate=climate,
+            n_samples=n_samples,
+            rng=rng,
+        )
+    elif climate_sampling_mode == ClimateSamplingMode.FORECAST_MODEL:
+        climate_samples = sampler.sample_climate_forecast(
+            climate=climate,
+            n_samples=n_samples,
+            rng=rng
+        )
+    else:
+        raise ValueError(f"Unsupported climate sampling mode: {climate_sampling_mode}")
 
     tree_species_samples = sampler.sample_species_params(
         base_params=tree_species_data,
@@ -543,6 +554,8 @@ def write_mc_metadata(
     soil_params: SoilParams.SoilParamsData,
     distribution_dict: bool,
     climate,
+    climate_data_type,
+    climate_sampling_mode: ClimateSamplingMode,
     sample_emission_factors: bool,
     stability_status: str,
 ) -> None:
@@ -571,19 +584,25 @@ def write_mc_metadata(
                  + (" (no uncertainty — fixed value)" if cy0_sigma == 0.0 else ""))
     lines.append(f"  Soil clay : mean={soil_params.clay:.4g}%, sigma={clay_sigma:.4g}"
                  + (" (no uncertainty — fixed value)" if clay_sigma == 0.0 else ""))
-
-    temp_std_mean = _mean_monthly_climate_std(
-        climate.temperature_std, climate.temperature
-    )
-    rain_std_mean = _mean_monthly_climate_std(climate.rain_std, climate.rain)
-    evap_std_mean = _mean_monthly_climate_std(
-        climate.evaporation_std, climate.evaporation
-    )
-    lines.append(f"  Climate Temp : mean monthly std={temp_std_mean:.4g}"
-                 + (" (no uncertainty — fixed value)" if temp_std_mean == 0.0 else ""))
-    lines.append(f"  Climate Rain : mean monthly std={rain_std_mean:.4g}"
+    lines.append(f"  Climate data : {climate_data_type}")
+    lines.append(f"  Climate sampling : {climate_sampling_mode.value}")
+    if isinstance(climate, dict):
+        lines.append(f"  Climate data sampled from a set of climate models : "
+                     +f"{list(climate.keys())}")
+    else:
+        temp_std_mean = _mean_monthly_climate_std(
+            climate.temperature_std, climate.temperature
+        )
+        rain_std_mean = _mean_monthly_climate_std(climate.rain_std, climate.rain)
+        evap_std_mean = _mean_monthly_climate_std(
+            climate.evaporation_std, climate.evaporation
+        )
+        
+        lines.append(f"  Climate Temp : mean monthly std={temp_std_mean:.4g}"
+                    + (" (no uncertainty — fixed value)" if temp_std_mean == 0.0 else ""))
+        lines.append(f"  Climate Rain : mean monthly std={rain_std_mean:.4g}"
                  + (" (no uncertainty — fixed value)" if rain_std_mean == 0.0 else ""))
-    lines.append(f"  Climate evap : mean monthly std={evap_std_mean:.4g}"
+        lines.append(f"  Climate evap : mean monthly std={evap_std_mean:.4g}"
                  + (" (no uncertainty — fixed value)" if evap_std_mean == 0.0 else ""))
 
     lines.append("")

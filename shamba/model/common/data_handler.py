@@ -23,6 +23,9 @@ REQUIRED_HEADER_DATATYPE = {
     "rain": "non-negative float",
     "evap": "non-negative float",
     "pet": "non-negative float",
+    "temp_std": "non-negative float",
+    "rain_std": "non-negative float",
+    "evap_std": "non-negative float",
     "base_cover": "binary",
     "proj_cover": "binary",
     "fire_on_base": "binary",
@@ -420,6 +423,8 @@ def resolve_evap_pet(data_dict: dict) -> dict:
 
     if not has_evap and has_pet:
         data_dict["evap"] = data_dict.pop("pet") / 0.75
+        if "evap_std" in data_dict:
+            data_dict["evap_std"] = data_dict["evap_std"] / 0.75
 
     return data_dict
 

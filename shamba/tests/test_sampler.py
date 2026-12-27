@@ -164,22 +164,6 @@ def test_base_dict_not_mutated():
 
 
 # ---------------------------------------------------------------------------
-# draw_samples — climate perturbation is multiplicative
-# ---------------------------------------------------------------------------
-
-def test_climate_perturbation_is_multiplicative():
-    """Rain perturbation: the ratio of drawn to base is a scalar uniform across months."""
-    specs = {"rain": make_spec("normal", 0.2, 0.2)}
-    samples = draw_samples(BASE_DICT, specs, n_samples=30, seed=7)
-    base_rain = BASE_DICT["rain"]
-    for sample in samples:
-        rain = sample["rain"]
-        ratios = rain / base_rain
-        # All ratios should be equal (within floating point) — the same scalar was applied
-        assert np.allclose(ratios, ratios[0]), f"Non-uniform ratio across months: {ratios}"
-
-
-# ---------------------------------------------------------------------------
 # draw_samples — all seven distribution types
 # ---------------------------------------------------------------------------
 

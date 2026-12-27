@@ -13,7 +13,6 @@ Covers:
 - Warnings emitted for edge cases (base=0, min_abs dominates, fraction breach, etc.)
 - Valid rows with no errors produce correct DistributionSpec entries
 """
-import warnings
 import pytest
 import numpy as np
 
@@ -32,6 +31,7 @@ BASE_DICT = {
     "crop_proj_yd2":  np.array([5.0, 0.0, 7.0]),   # vector, non-fraction
     "base_lit_qty1":  np.array([2.0, 2.0, 2.0]),   # vector, non-fraction
     "base_lit_n1":    np.array([0.1, 0.33, 0.05]),   # vector, non-fraction
+    "proj_lit_qty1":  np.array([2.0, 2.0, 2.0]),   # vector, non-fraction
     "base_sf_qty1":   np.array([1.0, 1.0, 1.0]),   # vector, non-fraction
     "rain":           np.array([80.0] * 12),        # vector, non-fraction
     "temp":           np.array([20.0] * 12),        # vector, non-fraction (may be near 0)
@@ -57,7 +57,7 @@ def test_load_all_seven_distributions(tmp_path):
         "crop_proj_yd1,normal,0.3,0.3,,\n"
         "base_lit_qty1,truncated_normal,0.4,0.4,,\n"
         "base_sf_qty1,lognormal,0.35,0.35,,\n"
-        "rain,uniform,0.2,0.3,,\n"
+        "proj_lit_qty1,uniform,0.2,0.3,,\n"
         "base_lit_n1,triangular,0.15,0.25,,\n"
         "crop_proj_yd2,skew_normal,0.2,0.5,,\n"
         "crop_base_left1,beta,2.0,5.0,,\n"
@@ -67,7 +67,7 @@ def test_load_all_seven_distributions(tmp_path):
     specs = load_distributions(csv, BASE_DICT)
     assert "crop_proj_yd1" in specs
     assert "crop_base_left1" in specs
-    assert specs["rain"].distribution == "uniform"
+    assert specs["proj_lit_qty1"].distribution == "uniform"
 
 
 def test_load_returns_correct_spec_values(tmp_path):
@@ -127,6 +127,16 @@ def test_unknown_parameter_raises(tmp_path):
         "not_a_real_param,normal,0.3,0.3\n"
     )
     with pytest.raises(ValueError, match="not_a_real_param"):
+        load_distributions(csv, BASE_DICT)
+
+
+@pytest.mark.parametrize("parameter", ["temp", "rain", "evap", "pet"])
+def test_climate_parameter_raises(tmp_path, parameter):
+    csv = write_csv(tmp_path,
+        "parameter,distribution,spread_lower,spread_upper\n"
+        f"{parameter},normal,0.1,0.1\n"
+    )
+    with pytest.raises(ValueError, match="climate parameters cannot be specified"):
         load_distributions(csv, BASE_DICT)
 
 
@@ -278,15 +288,3 @@ def test_warning_only_min_abs_for_normal_distribution(tmp_path):
     with pytest.warns(UserWarning, match="absolute bounds"):
         specs =load_distributions(csv, BASE_DICT)
     assert "crop_proj_yd1" in specs
-
-
-def test_warning_temp_without_min_abs(tmp_path):
-    """temp parameter without min_abs triggers a warning."""
-    csv = write_csv(tmp_path,
-        "parameter,distribution,spread_lower,spread_upper\n"
-        "temp,normal,0.1,0.1\n"
-    )
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        load_distributions(csv, BASE_DICT)
-    assert any("temp" in str(w.message) for w in caught)
