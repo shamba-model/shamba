@@ -526,7 +526,11 @@ def main(n, arguments):
         climate_vectors = (
                 vector_input_data["temp"],
                 vector_input_data["rain"],
-                vector_input_data["evap"],)
+                vector_input_data["evap"],
+                vector_input_data.get("temp_std"),
+                vector_input_data.get("rain_std"),
+                vector_input_data.get("evap_std"),
+                )
     
     use_climate_api = arguments["use-climate-api"]
     use_climate_forecast = arguments["use-climate-forecasts"]

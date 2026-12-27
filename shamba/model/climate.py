@@ -89,7 +89,7 @@ class ClimateDataSchema(Schema):
         return ClimateData(**data)
 
 
-def from_vectors(temperature, rain, evaporation) -> ClimateData: # TODO: check this is still intended for 1-yr average approaches
+def from_vectors(temperature, rain, evaporation) -> ClimateData:
     """Construct ClimateData from long vectors. Vectors from API or 
     split-file input can both use this function.
 
